@@ -85,3 +85,14 @@ test('手机冻结一分钟后仍然存活，五分钟才判定失联', () => {
   assert.equal(session.live(), false)
   assert.deepEqual(reasons, ['lost'])
 })
+
+test('手机心跳持续时租约自动续期，盯着一小时也不会自然到期', () => {
+  const { session, reasons, advance } = clocked('active')
+  session.until = 900_000
+  for (let minute = 0; minute < 60; minute += 1) {
+    advance(60_000)
+    session.accept({ type: 'ping' })
+    assert.equal(session.live(), true, `第 ${minute + 1} 分钟应仍然存活`)
+  }
+  assert.deepEqual(reasons, [], '只有停止、失去心跳或卸载才该结束会话')
+})

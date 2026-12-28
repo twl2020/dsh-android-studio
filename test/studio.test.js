@@ -111,17 +111,24 @@ test('P2: a clean release raises no warning', async () => {
   assert.equal(studio.snapshot('view').warning, undefined)
 })
 
-test('T03: a watchdog absence stop is labelled panel-left-timeout, a manual stop stays stopped', async () => {
+test('T03: 面板离开只记时刻，不暂停也不结束会话；手动停止仍记 stopped', async () => {
   const studio = makeStudio()
   await studio.scan()
   const key = studio.snapshot('view').devices[0].key
   const entry = fakeEntry(key)
-  entry.autoStop = 'timeout'
+  entry.session = {
+    ...entry.session, phase: 'active', live: () => true,
+    pause() { this.paused = true },
+    stop(via) { this.stopVia = via },
+  }
   studio.active = entry
-  studio.end(entry, 'stopped')
-  await studio.cleaning
-  assert.equal(studio.snapshot('view').last.reason, 'panel-left-timeout')
+  studio.abandon(entry)
+  assert.equal(entry.session.paused, undefined, '切走面板不该暂停授权')
+  assert.equal(entry.session.stopVia, undefined, '更不该结束会话')
+  assert.equal(typeof entry.absent, 'number', '只记下缺席时刻供账本排查')
+  assert.equal(studio.active, entry, '会话仍然挂在设备上，回来能接着用')
 
+  // 用户显式停止仍然是他的意志，账本照旧记 stopped。
   await studio.scan()
   const manual = fakeEntry(studio.snapshot('view').devices[0].key)
   studio.active = manual
@@ -130,22 +137,16 @@ test('T03: a watchdog absence stop is labelled panel-left-timeout, a manual stop
   assert.equal(studio.snapshot('view').last.reason, 'stopped')
 })
 
-test('T03: leaving before the session can pause is still a panel-left stop', async () => {
+test('T03: 未到 active 阶段的会话也不会因为面板离开被结束', async () => {
   const studio = makeStudio()
   await studio.scan()
-  const key = studio.snapshot('view').devices[0].key
-  const entry = fakeEntry(key)
-  // A session in a pre-active phase cannot be paused, so the leave closes it.
+  const entry = fakeEntry(studio.snapshot('view').devices[0].key)
   entry.session.phase = 'bound'
-  entry.session.stop = function stop(via) {
-    this.stopVia = via
-    studio.end(entry, 'stopped')
-  }
+  entry.session.stop = function stop(via) { this.stopVia = via }
   studio.active = entry
   studio.abandon(entry)
-  assert.equal(entry.session.stopVia, 'absent', 'the leave, not a user action, stopped it')
-  await studio.cleaning
-  assert.equal(studio.snapshot('view').last.reason, 'panel-left')
+  assert.equal(entry.session.stopVia, undefined, '离开面板不等于放弃这次会话')
+  assert.equal(studio.active, entry)
 })
 
 // V0.2a preview: the frame must exist and be fresh before any input is sent.

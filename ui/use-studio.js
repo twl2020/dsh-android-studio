@@ -12,8 +12,9 @@ async function post(view, op, params, signal) {
   return result.value
 }
 
-// Lifecycle is panel-scoped, not chat-scoped. Only the opener sends owner
-// pulses. A slower snapshot must never overwrite a later mutation or a stop.
+// 每个面板挂载有自己的 view id，但会话寿命不再跟着面板走：Host 侧离开面板
+// 只记时刻，手机心跳在就继续算活着。只有开启者发 owner 脉冲（status），
+// 迟到的快照不得覆盖更新的改动或一次停止。
 export function useStudio() {
   const [view] = useState(() => crypto.randomUUID())
   const [data, setData] = useState(null)
