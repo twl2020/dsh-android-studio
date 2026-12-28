@@ -1184,3 +1184,28 @@ test('V1.0 切换：两个会话并存，switch 只换聚焦，陌生 sid 被拒
   assert.equal(studio.active, a, '聚焦不受后台会话结束影响')
   assert.equal(studio.snapshot(VIEW).active.phase, 'active')
 })
+
+test('V1.0 路由：带 sid 的操作落在后台会话上，返回它自己的快照', async () => {
+  const { studio } = previewStudio()
+  const behind = {
+    key: 'key-1', view: VIEW, seen: 0, nonce: 'n-2',
+    device: { serial: 'R58M999ZZZZ', id: '77', state: 'device' },
+    tunnel: { close: async () => {} },
+    session: {
+      sid: 'sid-behind', saving: Promise.resolve(), live: () => true,
+      snapshot: () => ({ phase: 'active', scope: 'preview', remaining: null }),
+    },
+  }
+  studio.sessions.set('sid-behind', behind)
+  const focused = studio.active
+
+  assert.equal(studio.pick('sid-behind', 'key-1'), behind, 'sid 命中就路由到那台')
+  assert.equal(studio.active, focused, '路由不改聚焦')
+  assert.equal(studio.snapshot(VIEW, behind).active.scope, 'preview', '快照描述被点名的那台')
+  assert.equal(studio.snapshot(VIEW, behind).tabs.find(tab => tab.sid === 'sid-behind').focused, false)
+
+  // 陌生 sid、或归属对不上：退回聚焦，不劫持到别人的会话。
+  assert.equal(studio.pick('sid-不存在', 'key-1'), focused)
+  assert.equal(studio.pick('sid-behind', 'key-2'), focused)
+  assert.equal(studio.pick(undefined, 'key-1'), focused)
+})

@@ -508,7 +508,7 @@ npm run build     # 重新打包 client.js
 **切片二：真正的并发执行**
 
 1. `job`/`approval` 从 Studio 级下移到会话级，每会话一条串行队列，不同会话可并行；`adb` 本来就支持 `-s <serial>`，端口转发各自独立（`forward()` 已返回 `tunnel.port`）。
-2. 用例运行、日志、截图互不阻塞；`caseHistory` 已挂在会话上，天然隔离。
+2. 用例运行、日志、截图互不阻塞；`caseHistory` 已挂在会话上，天然隔离。（已完成：`execute()` 按 `body.sid` 路由到对应会话，`pick()` 命中就用、对不上退回聚焦；`snapshot()` 接受目标会话，返回的快照描述被点名的那台。仍未做：`job`/`approval` 仍是 Studio 级单例，所以两台同时跑长任务还会互相挡。）
 3. `bundle` 按会话目录分开，下载票据从全局 Set 改成按 `sid` 的 Map。
 4. 全局单例只剩投屏解码器、录制编码器、`screenrecord` 进程，都按聚焦会话持有，切换即释放。
 
