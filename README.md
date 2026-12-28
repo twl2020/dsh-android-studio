@@ -494,6 +494,26 @@ npm run build     # 重新打包 client.js
 
 **验证**：电脑端 140 例（新增「ZIP 头/目录/结束记录自洽」与「会话目录 + 现场日志合成 ZIP，可下载且不嵌套旧包」，后者按中央目录解出 `state.json` 断言设备/授权范围/采样是数组）；另外用 Windows 自带 `Expand-Archive` 解过真实产物，子目录与中文内容都对；`client.js` 重建（149379 B）。
 
+## V1.0 多设备并发（设计）
+
+现在是单 `active` 会话：一次绑一台设备、一条助手连接、一份授权。要同时看两台，缺口不在协议而在**路由**——每个操作体里已经带了 `sid`（面板从会话拿到原样发回，`validate()` 也要求它是 UUID），只是 `execute()` 忽略它、一律用 `this.active`。所以分两步，每步都能单独验收。
+
+**切片一：会话注册表 + 标签切换（先能共存）**
+
+1. `this.sessions = new Map()`：会话建立时 `set(entry.session.sid, entry)`，`end()` 时 `delete`；`this.active` 保留为「当前聚焦」，`watchdog()` 从只看 `active` 改成遍历表。
+2. `execute()` 里的 `const active = this.active` 换成按 `body.sid` 解析：给了 `sid` 查表（查不到或不属于本 `key` 报「没有这个设备会话」），没给退回 `active`。改完所有既有操作（截图、按键、日志、用例）天然可以指定设备。
+3. 新操作 `switch`（`key`、`sid`）把 `this.active` 指向表里的会话；快照加 `tabs: [{ sid, serial, label, phase, scope, remaining, focused }]`，面板顶部一排设备标签，点一下切过去。
+4. 投屏与录制仍是**全局唯一**：切换标签先 `endVideo`（单解码器、单编码器），显式处理，不留给用户猜。
+
+**切片二：真正的并发执行**
+
+1. `job`/`approval` 从 Studio 级下移到会话级，每会话一条串行队列，不同会话可并行；`adb` 本来就支持 `-s <serial>`，端口转发各自独立（`forward()` 已返回 `tunnel.port`）。
+2. 用例运行、日志、截图互不阻塞；`caseHistory` 已挂在会话上，天然隔离。
+3. `bundle` 按会话目录分开，下载票据从全局 Set 改成按 `sid` 的 Map。
+4. 全局单例只剩投屏解码器、录制编码器、`screenrecord` 进程，都按聚焦会话持有，切换即释放。
+
+**验收**：两台设备同时连上，面板出现两个标签；A 跑用例时 B 仍能截图看日志；断掉一台只影响那一台，另一台的会话与历史都在。切片一是纯增量，可先用单设备回归确认不影响现有 142 例。
+
 ## 9. 依赖与许可
 
 - 运行依赖：DSH 客户端注入 `dsh-client-connection / locale / ui-layout / ui-sidebar`；Host 注入 `connection / credentials / tools`。
