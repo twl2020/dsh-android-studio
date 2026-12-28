@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, parse } from 'node:path'
-import { Adb } from '../lib/adb.js'
+import { Adb, videoSize } from '../lib/adb.js'
 
 const fakePath = join(parse(process.execPath).root, 'Fake SDK', 'platform-tools', process.platform === 'win32' ? 'adb.exe' : 'adb')
 const name = 'dev.dsh.androidassistant'
@@ -82,16 +82,36 @@ test('display geometry uses only display zero and rejects missing rotation', asy
   await assert.rejects(fixture({ [cmd]: main + other }).adb.display(phone), /主屏幕/)
 })
 
+test('videoSize scales the long edge to the 720p tier and keeps both sides even', () => {
+  assert.equal(videoSize(2880, 1800), '1280x800')
+  assert.equal(videoSize(1080, 2400), '576x1280')
+  // 已经在档位以内的屏幕不放大，只把奇数尺寸抹平。
+  assert.equal(videoSize(720, 1280), '720x1280')
+  assert.equal(videoSize(641, 1281), '640x1280')
+})
+
 test('video binds transport, delivers raw bytes, and kills the producer on revoke', async () => {
-  const command = `${prefix}shell -T screenrecord --output-format=h264 --bit-rate 4000000 --time-limit 170 -`
+  // 投屏按 720p 档出场：长边压到 1280，宽高取偶，尺寸随每次开流时读到的几何。
+  // 必须是 exec-out：Windows 的 `adb shell` 会把 0x0a 翻成 0x0d 0x0a，码流里的
+  // 每个换行都被插进一个 0x0d，浏览器解不出来。这里连 0x0d0x0a 的原始字节一起断言。
+  const command = `${prefix}exec-out screenrecord --output-format=h264 --bit-rate 30000000 --size 576x1280 --time-limit 170 -`
   const raw = Buffer.from([0,0,0,1,103,255,13,10])
-  const { adb, killed } = fixture({ [command]: { out: raw } })
+  const displays = `${prefix}shell dumpsys window displays`
+  const { adb, killed } = fixture({
+    [displays]: 'Display: mDisplayId=0\n cur=1080x2400 mRotation=0\n',
+    [command]: { out: raw },
+  })
   let released = 0
   const ac = new AbortController()
   const reader = (await adb.video(phone, ac.signal, () => released++)).getReader()
   assert.deepEqual((await reader.read()).value, raw)
   assert.equal(released, 1)
-  const pending = fixture({ [command]: null })
+  // 调用方已经查过几何就直接用，不再多跑一次 dumpsys（少几百毫秒黑屏）。
+  const direct = fixture({ [command]: { out: raw } })
+  const cached = (await direct.adb.video(phone, ac.signal, () => {}, () => {},
+    { width: 1080, height: 2400 })).getReader()
+  assert.deepEqual((await cached.read()).value, raw)
+  const pending = fixture({ [displays]: 'Display: mDisplayId=0\n cur=1080x2400 mRotation=0\n', [command]: null })
   const live = await pending.adb.video(phone, ac.signal, () => released++)
   ac.abort()
   await assert.rejects(live.getReader().read(), /中断/)
@@ -528,4 +548,48 @@ test('V0.5 内存采样：单次 TOTAL PSS，读不到给 null', async () => {
   assert.equal(await adb.memory(phone, undefined, 'com.example.one'), 98765)
   const empty = fixture({ [`${prefix}shell dumpsys meminfo com.example.one`]: { out: '', code: 1, err: 'No process' } })
   assert.equal(await empty.adb.memory(phone, undefined, 'com.example.one'), null)
+})
+
+test('V0.6 版本号：一次 dumpsys package 按包块解析 versionName', async () => {
+  const dump = [
+    'Packages:',
+    '  Package [com.example.one] (4b32f1):',
+    '    userId=10123',
+    '    versionCode=42 minSdk=29 targetSdk=34',
+    '    versionName=1.2.3',
+    '  Package [com.example.two] (9a1c07):',
+    '    versionName=2.0.0-beta.1',
+    '    pkgFlags=[ HAS_CODE ]',
+    '  Package [android] (1a2b3c):',
+    '    versionName=14',
+  ].join('\r\n')
+  const { adb, commands } = fixture({ [`${prefix}shell dumpsys package`]: dump })
+  assert.deepEqual(await adb.versions(phone, undefined),
+    { 'com.example.one': '1.2.3', 'com.example.two': '2.0.0-beta.1' },
+    'system package android is not a third-party app and is not reported')
+  assert.equal(commands().filter(cmd => cmd === `${prefix}shell dumpsys package`).length, 1,
+    'one round trip for the whole list')
+})
+
+test('V0.6 界面结构：第一次 dump 失败会重试一次，取消信号不被重试吞掉', async () => {
+  const xml = '<hierarchy><node text="确定" bounds="[10,20][110,60]" class="android.widget.Button" clickable="true" /></hierarchy>'
+  let attempts = 0
+  const { adb } = fixture({
+    [`${prefix}shell uiautomator dump /sdcard/dsh-ui.xml`]: () => (attempts++ === 0
+      ? { out: 'ERROR: could not get idle state.\n', code: 1 }
+      : 'UI hierchary dumped to: /sdcard/dsh-ui.xml'),
+    [`${prefix}shell cat /sdcard/dsh-ui.xml`]: xml,
+    [`${prefix}shell rm -f /sdcard/dsh-ui.xml`]: '',
+  })
+  const nodes = await adb.uiTree(phone, undefined)
+  assert.equal(attempts, 2, 'the dump is retried exactly once')
+  assert.equal(nodes[0].text, '确定')
+
+  const stop = new AbortController()
+  stop.abort()
+  const cancelled = fixture({
+    [`${prefix}shell uiautomator dump /sdcard/dsh-ui.xml`]: { out: '', code: 1 },
+  })
+  await assert.rejects(cancelled.adb.uiTree(phone, stop.signal), /取消/)
+  assert.equal(cancelled.calls.length, 0, '已取消的信号连第一次 dump 都不会发出，更不会重试')
 })

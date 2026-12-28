@@ -1,4 +1,4 @@
-﻿import { createReadStream } from 'node:fs'
+import { createReadStream } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { Readable } from 'node:stream'
 import { Studio } from './lib/studio.js'
@@ -8,6 +8,9 @@ export const name = 'android-studio'
 export const inject = ['connection', 'credentials', 'tools']
 
 const LOCAL = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]{1,5})?$/
+// 用例库把整份 JSON 放在请求体里传（控制器另有 16 KB 上限），其余操作远小于
+// 这个数；上限本身仍是硬约束，不读流以外的任何状态。
+const MAX_BODY = 32 * 1024
 
 function reply(body, status = 200) {
   return Response.json(body, {
@@ -51,7 +54,7 @@ export function apply(ctx) {
       let body
       try {
         const bytes = await request.arrayBuffer()
-        if (bytes.byteLength > 2048) return reply({ error: '请求过大。' }, 413)
+        if (bytes.byteLength > MAX_BODY) return reply({ error: '请求过大。' }, 413)
         body = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
       } catch { return reply({ error: '请求格式不正确。' }, 400) }
       try {

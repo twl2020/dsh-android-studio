@@ -87,10 +87,18 @@ export function Live({ t, a, run, leave }) {
     const surface = canvas.current
     const ctx = surface.getContext('2d', { alpha: false })
     let count = 0, since = performance.now()
-    function fail() {
+    let drawn = 0
+    // 放弃这一段流的原因，交给 run.video 的 abort 监听一并报给服务端日志
+    // （[dsa] client reported: …），不然只剩屏幕上那行小字可查。
+    let why = ''
+    // 失败原因要带回合调用方：切回截图预览时那行提示会把它一起显示出来，
+    // 不然「闪退」只剩一句「流已断开」，没法判断是解码还是取流的问题。
+    function fail(error) {
       if (signal.aborted) return
+      const reason = error?.message ?? (typeof error === 'string' ? error : '')
+      why = reason || 'unknown'
       abort.abort()
-      leave(true)
+      leave(true, reason)
     }
     function paint(frame, stream) {
       const w = frame.displayWidth, h = frame.displayHeight
@@ -99,6 +107,7 @@ export function Live({ t, a, run, leave }) {
         surface.width = w; surface.height = h
       }
       ctx.drawImage(frame, 0, 0, w, h)
+      drawn++
       if (input.frame?.stream !== stream || input.frame.width !== w || input.frame.height !== h) {
         cancel()
         input.frame = { stream, width: w, height: h }
@@ -116,17 +125,24 @@ export function Live({ t, a, run, leave }) {
       }
     }
     async function start() {
-      if (!window.VideoDecoder || !window.EncodedVideoChunk || !ctx) return fail()
       const handle = {}
       stream.current = handle
       await continuous(signal, async (part, ready) => {
         const stream = crypto.randomUUID()
         part.addEventListener('abort', () => { cancel(); input.frame = null }, { once: true })
-        const response = await run.video({ key, sid }, part, stream)
-        if (!part.aborted) await decode(response, part, frame => {
-          ready()
-          paint(frame, stream)
-        }, fail)
+        try {
+          // 收摊原因带回帧数：日志里一眼能看出到底是没出画面，还是画面好好的
+          // 却被别的东西（刷新、父组件卸载）关掉了。
+          const response = await run.video({ key, sid }, part, stream,
+            () => `${why || 'no-error'} · ${drawn} frames`)
+          if (!part.aborted) await decode(response, part, frame => {
+            ready()
+            paint(frame, stream)
+          }, fail)
+        } catch (error) {
+          fail(error)
+          throw error
+        }
       }, () => {
         count = 0; since = performance.now()
         delete surface.dataset.ready
@@ -134,13 +150,35 @@ export function Live({ t, a, run, leave }) {
         popup.current?.mirror(surface)
         setStats(t('正在续播…', 'Resuming stream…'))
       }, undefined, handle)
-      fail()
+      // 一段流自然结束就当作失败交给 boot 重开：真正的正常结束只有 170 秒
+      // 轮换（continuous 自己会续）和用户主动退出（signal 已 abort 时这里不抛）。
+      if (!signal.aborted) throw new Error('视频流已结束')
     }
-    start().catch(fail)
+    // 一次瞬时解码或取流失败不该把整块投屏降级成低频快照：先原地重开一两次，
+    // 仍然失败才交回调用方（会切回截图模式并写明原因）。
+    async function boot() {
+      if (!window.VideoDecoder || !window.EncodedVideoChunk || !ctx) return fail()
+      let last
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          await start()
+          if (!signal.aborted) fail()
+          return
+        } catch (error) {
+          last = error
+          if (signal.aborted) return
+          if (attempt === 2) return fail(last)
+          setStats(t('画面中断，正在重连…', 'Stream interrupted, reconnecting…'))
+          await new Promise(resolve => setTimeout(resolve, 600))
+        }
+      }
+    }
+    boot().catch(fail)
     return () => {
       window.removeEventListener('blur', cancel)
       window.removeEventListener('resize', cancel)
       document.removeEventListener('fullscreenchange', cancel)
+      if (!why) why = 'page closed'
       abort.abort()
       popup.current?.close()
       surface.width = 0

@@ -22,7 +22,9 @@ import { Live } from './live.jsx'
 import { savePng } from './save.js'
 import { RECORD_SECONDS, recordBusyLabel, recordHint, recordSaved, recordUrl } from './messages.js'
 
-const REFRESH_MS = 4500
+// 快照模式是诊断用的兜底通道，一帧要等手机 PNG 编码加一次往返；2 秒一轮
+// 基本就是它能给出的上限，再快只会把请求堆在设备上。
+const REFRESH_MS = 2000
 const TAP_SLOP = 24
 const HOLD_MS = 600
 // 用例的四种结论：阻塞是环境断了（重连可接着跑），取消是用户中途停下。
@@ -37,17 +39,118 @@ const KEYS = [['BACK', 'back', '返回', 'Back'], ['HOME', 'home', '主页', 'Ho
 // The bridge validates every coordinate as a string; toFixed returns one.
 const round = (value) => value.toFixed(4)
 
-export function Preview({ t, a, run }) {
+// V0.6 用例库：面板里能编辑的就是这十种动作，字段与 lib/cases.js 的白名单
+// 一一对应；保存时服务端再用 plan() 复核一遍，面板只是让人少打 JSON。
+const VERBS = [
+  ['tap', '点击', 'Tap'], ['long', '长按', 'Long press'], ['swipe', '滑动', 'Swipe'],
+  ['key', '按键', 'Key'], ['text', '输入文字', 'Text'], ['node', '按文字点击控件', 'Tap node'],
+  ['launch', '启动应用', 'Launch'], ['stop', '停止应用', 'Stop app'],
+  ['wait', '等待', 'Wait'], ['screenshot', '截图', 'Screenshot'],
+]
+const STEP_FIELDS = {
+  launch: ['pkg'], stop: ['pkg'], wait: ['ms'], tap: ['x', 'y'], long: ['x', 'y'],
+  swipe: ['x', 'y', 'toX', 'toY', 'ms'], text: ['text'], key: ['name'], node: ['text'], screenshot: ['as'],
+}
+const NUMBERS = new Set(['x', 'y', 'toX', 'toY', 'ms'])
+const STEP_KEYS = ['HOME', 'BACK', 'RECENTS', 'ENTER']
+const FIELD_LABELS = {
+  x: ['X', 'X'], y: ['Y', 'Y'], toX: ['终点 X', 'To X'], toY: ['终点 Y', 'To Y'],
+  ms: ['时长 ms', 'Duration ms'], pkg: ['应用包名', 'Package'],
+  text: ['文字', 'Text'], name: ['按键', 'Key'], as: ['截图名', 'Shot name'],
+}
+const BLANK = {
+  tap: { x: 540, y: 1200 }, long: { x: 540, y: 1200 },
+  swipe: { x: 540, y: 1800, toX: 540, toY: 600, ms: 300 },
+  key: { name: 'HOME' }, text: { text: '' }, node: { text: '' },
+  launch: { pkg: '' }, stop: { pkg: '' }, wait: { ms: 500 }, screenshot: { as: 'step' },
+}
+
+function blankStep(verb) {
+  return { do: verb, ...BLANK[verb] }
+}
+
+// 面板里存的是数字，发出去前再按白名单整形；服务端仍会逐项校验。
+function caseBody(draft) {
+  return {
+    name: draft.name.trim(),
+    steps: draft.steps.map((step) => {
+      const out = { do: step.do }
+      for (const field of STEP_FIELDS[step.do]) {
+        out[field] = NUMBERS.has(field) ? Number(step[field]) : step[field]
+      }
+      return out
+    }),
+  }
+}
+
+// 应用没有可跨进程取回的图标：用包名末段做标识块，颜色由包名散列决定，
+// 同一个应用每次都是同一块颜色，不需要额外的图片通道。
+function monogram(pkg) {
+  const tail = pkg.split('.').filter(Boolean).pop() ?? pkg
+  return tail.slice(0, 2).toUpperCase()
+}
+
+function tint(pkg) {
+  let hash = 0
+  for (let index = 0; index < pkg.length; index++) hash = (hash * 31 + pkg.charCodeAt(index)) % 360
+  return `hsl(${hash} 42% 42%)`
+}
+
+/** V0.6 性能曲线：一条折线加首末值，够看趋势就够，不引入图表库。 */
+function Trend({ label, points, unit, format = value => value.toFixed(0) }) {
+  if (points.length < 2) return null
+  const W = 320
+  const H = 72
+  const PAD = 8
+  const values = points.map(point => point.value)
+  const max = Math.max(...values)
+  const min = Math.min(...values)
+  const span = max - min || 1
+  const x = index => PAD + (index * (W - PAD * 2)) / (points.length - 1)
+  const y = value => H - PAD - ((value - min) / span) * (H - PAD * 2)
+  const line = points
+    .map((point, index) => `${index === 0 ? 'M' : 'L'}${x(index).toFixed(1)} ${y(point.value).toFixed(1)}`)
+    .join(' ')
+  const first = points[0].value
+  const last = values[values.length - 1]
+  const rise = last - first
+  return (
+    <figure className="dsa-chart">
+      <figcaption>
+        <strong>{label}</strong>
+        <span>{`${format(min)}–${format(max)} ${unit}`}</span>
+      </figcaption>
+      <svg
+        viewBox={`0 0 ${W} ${H}`}
+        role="img"
+        aria-label={`${label}: ${values.map(format).join(', ')} ${unit}`}
+        preserveAspectRatio="none"
+      >
+        <path d={line} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round" />
+        {points.map((point, index) => (
+          <circle key={point.at ?? index} cx={x(index)} cy={y(point.value)} r={index === values.length - 1 ? 2.6 : 1.6} />
+        ))}
+      </svg>
+      <p className="dsa-mono">
+        {values.map(format).join(' → ')}
+        {` ${unit} · ${rise >= 0 ? '+' : ''}${format(rise)}`}
+      </p>
+    </figure>
+  )
+}
+
+export function Preview({ t, a, run, poll }) {
   const [video, setVideo] = useState(false)
-  const [warning, setWarning] = useState(false)
-  if (video) return <Live t={t} a={a} run={run} leave={failed => { setWarning(failed); setVideo(false) }} />
+  const [warning, setWarning] = useState('')
+  if (video) return <Live t={t} a={a} run={run}
+    leave={(failed, reason) => { setWarning(failed ? String(reason ?? '') : ''); setVideo(false) }} />
   return <>
-    {warning && <p role="status" className="dsa-warn">{t('实时流已结束或解码不可用，已切回截图预览。', 'Stream ended or decoder unavailable. Back to snapshots.')}</p>}
-    <Snapshots t={t} a={a} run={run} start={() => setVideo(true)} />
+    {warning !== '' && <p role="status" className="dsa-warn">{t('实时流已断开，已切回截图预览。', 'Live stream ended. Back to snapshots.')}{warning ? `（${warning}）` : ''}</p>}
+    <Snapshots t={t} a={a} run={run} poll={poll} start={() => setVideo(true)} />
   </>
 }
 
-function Snapshots({ t, a, run, start }) {
+function Snapshots({ t, a, run, poll, start }) {
   const [shot, setShot] = useState(null)
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
@@ -79,12 +182,20 @@ function Snapshots({ t, a, run, start }) {
   const [trend, setTrend] = useState(null)
   const [diagnoseBusy, setDiagnoseBusy] = useState('')
   const [diagnoseError, setDiagnoseError] = useState('')
-  // V0.5 回归用例：cases/ 目录里现成的清单，跑一份就拿到逐步结果与报告。
-  const [cases, setCases] = useState(null)
+  // V0.5 回归用例：跑一份就拿到逐步结果与报告；清单与编辑在下面的用例库里。
   const [caseWanted, setCaseWanted] = useState('')
   const [caseBusy, setCaseBusy] = useState(false)
   const [caseInfo, setCaseInfo] = useState(null)
   const [caseError, setCaseError] = useState('')
+  // V0.6 用例库：清单 + 编辑器草稿 + 本次会话的运行历史（回放用）。
+  const [lib, setLib] = useState(null)
+  const [draft, setDraft] = useState(null)
+  const [libBusy, setLibBusy] = useState(false)
+  const [libError, setLibError] = useState('')
+  const [history, setHistory] = useState([])
+  // V0.6 应用版本号与性能历史曲线。
+  const [versions, setVersions] = useState(null)
+  const [perfHistory, setPerfHistory] = useState([])
   const recordingRef = useRef(false)
   const drag = useRef(null)
   const panel = useRef(null)
@@ -167,11 +278,14 @@ function Snapshots({ t, a, run, start }) {
     running.current = true
     setBusy(true)
     try {
-      const value = await call('screen', { key, sid })
-      if (!live.current) return
+      // Auto refresh polls quietly: no "working" row at the top of the panel and
+      // no stealing the write slot from an install or a recording. A skipped
+      // poll just leaves the last frame standing until the next tick.
+      const value = poll ? await poll('screen', { key, sid }) : await call('screen', { key, sid })
+      if (!live.current || value?.skipped) return
       const screen = value?.screen
       if (!screen) {
-        setNote(t('没有取到画面，请再试一次。', 'No frame returned. Try again.'))
+        setNote(value?.error || t('没有取到画面，请再试一次。', 'No frame returned. Try again.'))
         return
       }
       setNote('')
@@ -182,7 +296,7 @@ function Snapshots({ t, a, run, start }) {
       running.current = false
       if (live.current) setBusy(false)
     }
-  }, [call, key, sid, t])
+  }, [call, key, sid, poll, t])
 
   const again = useRef(open)
   again.current = open
@@ -256,6 +370,22 @@ function Snapshots({ t, a, run, start }) {
 
   function launchApp(pkg) { appCall('appLaunch', { pkg }) }
   function stopApp(pkg) { appCall('appStop', { pkg }) }
+  // 版本号要一次 `dumpsys package`，所以不跟着列表自动拉，由按钮显式触发。
+  async function loadVersions() {
+    if (appBusy) return
+    setAppBusy(true)
+    setAppsError('')
+    try {
+      const value = await latest.current('appVersions', { key, sid })
+      if (!live.current) return
+      if (value?.versions && typeof value.versions === 'object') setVersions(value.versions)
+      else setAppsError(t('没有取到版本号，请重试。', 'No versions returned. Try again.'))
+    } catch (error) {
+      if (live.current) setAppsError(error.message)
+    } finally {
+      if (live.current) setAppBusy(false)
+    }
+  }
   function uninstallApp(pkg) {
     // 卸载不可逆，确认文案里写明包名与后果。
     if (!window.confirm(t(`卸载 ${pkg}？应用将从手机移除，此操作不可撤销。`, `Uninstall ${pkg}? The app will be removed from the phone and this cannot be undone.`))) return
@@ -304,6 +434,7 @@ function Snapshots({ t, a, run, start }) {
     if (!pkg) return
     diagnose('perf', { pkg }, value => {
       if (value.perf) setPerf(value.perf)
+      if (Array.isArray(value.history)) setPerfHistory(value.history)
     })
   }
   // 启动耗时会把应用拉到前台，所以只在用户点按钮时测，不跟随自动刷新。
@@ -319,37 +450,29 @@ function Snapshots({ t, a, run, start }) {
     if (!pkg) return
     diagnose('perfTrend', { pkg }, value => {
       if (value.trend) setTrend(value.trend)
+      if (Array.isArray(value.history)) setPerfHistory(value.history)
     })
   }
-  async function loadCases() {
-    if (caseBusy) return
+  async function runCase(file = caseWanted) {
+    if (caseBusy || !file) return
     setCaseBusy(true)
     setCaseError('')
     try {
-      const value = await latest.current('caseList', { key, sid })
-      if (!live.current) return
-      const list = Array.isArray(value?.cases) ? value.cases : []
-      setCases(list)
-      setCaseWanted(current => (list.includes(current) ? current : (list[0] ?? '')))
+      const value = await latest.current('caseRun', { key, sid, file })
+      if (!live.current || !value?.report) return
+      setCaseInfo({ report: value.report, file: value.file })
+      loadHistory()
     } catch (error) {
       if (live.current) setCaseError(error.message)
     } finally {
       if (live.current) setCaseBusy(false)
     }
   }
-  async function runCase() {
-    if (caseBusy || !caseWanted) return
-    setCaseBusy(true)
-    setCaseError('')
-    try {
-      const value = await latest.current('caseRun', { key, sid, file: caseWanted })
-      if (!live.current || !value?.report) return
-      setCaseInfo({ report: value.report, file: value.file })
-    } catch (error) {
-      if (live.current) setCaseError(error.message)
-    } finally {
-      if (live.current) setCaseBusy(false)
-    }
+
+  // 回放就是把历史里那一份再跑一遍：用例文件本身没变，报告是新的一份。
+  async function replayCase(file) {
+    setCaseWanted(file)
+    await runCase(file)
   }
   // 取消只是停掉当前这一份：已跑完的步骤留在报告里，结论如实写 cancelled。
   async function cancelCase() {
@@ -372,6 +495,104 @@ function Snapshots({ t, a, run, start }) {
       if (live.current) setCaseError(error.message)
     }
   }
+
+  // V0.6 用例库。编辑与保存走 libBusy，和取帧的 busy、用例运行的 caseBusy
+  // 分开：三块互不禁用，错误也只写在各自的错误行里。
+  async function libCall(op, params) {
+    setLibBusy(true)
+    setLibError('')
+    try {
+      const value = await latest.current(op, { key, sid, ...params })
+      if (live.current && !value) setLibError(t('操作没有返回结果，请重试。', 'No result returned. Try again.'))
+      return value
+    } catch (error) {
+      if (live.current) setLibError(error.message)
+      return undefined
+    } finally {
+      if (live.current) setLibBusy(false)
+    }
+  }
+
+  async function loadHistory() {
+    // 历史只是附加信息：读不到就保持原样，不弹错误。
+    try {
+      const value = await latest.current('caseHistory', { key, sid })
+      if (live.current && Array.isArray(value?.history)) setHistory(value.history)
+    } catch { /* 忽略 */ }
+  }
+
+  async function readCase(file) {
+    const value = await libCall('caseRead', { file })
+    if (value?.draft && live.current) setDraft(value.draft)
+  }
+
+  async function loadLib() {
+    const value = await libCall('caseList')
+    if (!value || !live.current) return
+    const list = Array.isArray(value.cases) ? value.cases : []
+    setLib(list)
+    // 下拉框跟着清单走：当前选中的文件没了就落到第一份。
+    setCaseWanted(current => (list.includes(current) ? current : (list[0] ?? '')))
+    if (!draft) {
+      if (list.length) await readCase(list[0])
+      else setDraft({ file: 'case.json', name: t('新用例', 'New case'), steps: [blankStep('tap')] })
+    }
+    await loadHistory()
+  }
+
+  async function saveCase() {
+    if (!draft || libBusy) return
+    // 不强制用户自己补扩展名：没写 .json 就补上，其余仍交给服务端校验。
+    const typed = draft.file.trim()
+    const file = /\.json$/i.test(typed) ? typed : `${typed}.json`
+    const value = await libCall('caseSave', { file, body: JSON.stringify(caseBody(draft)) })
+    if (!value || !live.current) return
+    if (Array.isArray(value.cases)) setLib(value.cases)
+    if (value.draft) setDraft(value.draft)
+  }
+
+  async function deleteCase() {
+    if (!draft || libBusy) return
+    const file = draft.file.trim()
+    if (!window.confirm(t(`删除用例 ${file}？文件会从插件 cases/ 目录移除。`,
+      `Delete ${file}? The file is removed from the plugin cases/ folder.`))) return
+    const value = await libCall('caseDelete', { file })
+    if (!value || !live.current) return
+    const remaining = Array.isArray(value.cases) ? value.cases : []
+    setLib(remaining)
+    setCaseWanted(remaining[0] ?? '')
+    setDraft({ file: 'case.json', name: t('新用例', 'New case'), steps: [blankStep('tap')] })
+  }
+
+  function editStep(index, patch) {
+    setDraft(current => current && {
+      ...current,
+      steps: current.steps.map((step, at) => (at === index ? { ...step, ...patch } : step)),
+    })
+  }
+
+  function changeVerb(index, verb) {
+    setDraft(current => current && {
+      ...current,
+      steps: current.steps.map((step, at) => (at === index ? blankStep(verb) : step)),
+    })
+  }
+
+  function addStep() {
+    setDraft(current => current && { ...current, steps: [...current.steps, blankStep('tap')] })
+  }
+
+  function removeStep(index) {
+    setDraft(current => current && { ...current, steps: current.steps.filter((_, at) => at !== index) })
+  }
+
+  async function loadPerfHistory() {
+    try {
+      const value = await latest.current('perfHistory', { key, sid })
+      if (live.current && Array.isArray(value?.history)) setPerfHistory(value.history)
+    } catch { /* 忽略 */ }
+  }
+
   function saveReport() {
     const at = new Date()
     const mb = value => value ? `${(value / 1024).toFixed(1)} MB` : '未知'
@@ -418,10 +639,16 @@ function Snapshots({ t, a, run, start }) {
     setHealth(null)
     setStartup(null)
     setTrend(null)
+    setVersions(null)
+    setPerfHistory([])
+    setHistory([])
+    setLib(null)
+    setDraft(null)
     again.current()
     // 设备信息属于只读快照，连上就顺手取一次，失败不打扰用户。
     if (canRead) {
-      latest.current('health', { key, sid })
+      // 打开面板就顺带取的一次只读快照，同样不该点亮「正在处理」。
+      ;(poll ?? latest.current)('health', { key, sid })
         .then(value => { if (live.current && value?.health) setHealth(value.health) })
         .catch(() => {})
     }
@@ -496,6 +723,14 @@ function Snapshots({ t, a, run, start }) {
 
   const front = shot?.focus?.startsWith('dev.dsh.androidassistant')
   const dark = shot && !front && shot.bytes < 60000
+  // 曲线只画当前包名：混进别的应用就分不清是谁在涨。
+  const chartPkg = perfPkg.trim() || perf?.pkg || ''
+  const memoryPoints = perfHistory
+    .filter(row => row.pkg === chartPkg && row.pssKb != null)
+    .map(row => ({ at: row.at, value: row.pssKb / 1024 }))
+  const cpuPoints = perfHistory
+    .filter(row => row.pkg === chartPkg && row.cpuPct != null)
+    .map(row => ({ at: row.at, value: row.cpuPct }))
 
   return (
     <div ref={panel} className="dsa-block dsa-preview">
@@ -524,8 +759,8 @@ function Snapshots({ t, a, run, start }) {
       {!shot ? (
         <>
           <p>{canInput
-            ? t('自动刷新每 4.5 秒尝试取一帧。点击、长按或拖动可操作手机。', 'Auto refresh attempts a frame every 4.5 seconds. Tap, hold or drag to operate the phone.')
-            : t('自动刷新每 4.5 秒尝试取一帧。本次授权仅可查看，不能点击或输入。', 'Auto refresh attempts a frame every 4.5 seconds. This grant is view only: no taps, no input.')}</p>
+            ? t('自动刷新每 2 秒尝试取一帧。点击、长按或拖动可操作手机。', 'Auto refresh attempts a frame every 2 seconds. Tap, hold or drag to operate the phone.')
+            : t('自动刷新每 2 秒尝试取一帧。本次授权仅可查看，不能点击或输入。', 'Auto refresh attempts a frame every 2 seconds. This grant is view only: no taps, no input.')}</p>
           <button className="dsa-primary" disabled={busy} onClick={open}>
             {busy ? t('正在取画面…', 'Taking a frame…') : t('打开画面', 'Open preview')}
           </button>
@@ -633,6 +868,9 @@ function Snapshots({ t, a, run, start }) {
         {!allowed && <p>{t('当前授权范围不允许修改手机。', 'The current grant does not allow changing the phone.')}</p>}
         <div className="dsa-actions" style={{ marginTop: 8 }}>
           <button disabled={appBusy || !canList} onClick={loadApps}>{t('刷新列表', 'Refresh list')}</button>
+          <button disabled={appBusy || !canList || !apps?.length} onClick={loadVersions}>
+            {t('读取版本号', 'Read versions')}
+          </button>
         </div>
         {appsError && <p className="dsa-warn" role="alert">{appsError}</p>}
         {Array.isArray(apps) && !apps.length && <p>{t('手机上没有第三方应用。', 'No third-party apps on the phone.')}</p>}
@@ -640,7 +878,11 @@ function Snapshots({ t, a, run, start }) {
           <div style={{ maxHeight: 240, overflowY: 'auto', margin: '8px 0' }}>
             {apps.map(pkg => (
               <div className="dsa-row" key={pkg} style={{ padding: '3px 0' }}>
-                <span className="dsa-mono" style={{ minWidth: 0 }}>{pkg}</span>
+                <span className="dsa-app" style={{ minWidth: 0 }}>
+                  <i className="dsa-app-icon" aria-hidden="true" style={{ background: tint(pkg) }}>{monogram(pkg)}</i>
+                  <span className="dsa-mono dsa-app-name" title={pkg}>{pkg}</span>
+                  {versions?.[pkg] && <small className="dsa-app-version">{`v${versions[pkg]}`}</small>}
+                </span>
                 <span className="dsa-actions">
                   <button disabled={appBusy || !allowed} onClick={() => launchApp(pkg)}>{t('启动', 'Launch')}</button>
                   <button disabled={appBusy || !allowed} onClick={() => stopApp(pkg)}>{t('停止', 'Stop')}</button>
@@ -695,8 +937,8 @@ function Snapshots({ t, a, run, start }) {
       <details
         className="dsa-block"
         onToggle={(event) => {
-          // 展开时才读用例清单：没打开排查区就不占用一次请求。
-          if (event.currentTarget.open && allowed && cases === null) loadCases()
+          // 展开时才回读性能历史：没打开排查区就不占用一次请求。
+          if (event.currentTarget.open && allowed) loadPerfHistory()
         }}
       >
         <summary style={{ cursor: 'pointer' }}>{t('排查与报告', 'Diagnose & report')}</summary>
@@ -798,27 +1040,45 @@ function Snapshots({ t, a, run, start }) {
             {` ${trend.kb.map(kb => (kb == null ? '—' : `${(kb / 1024).toFixed(1)}`)).join(' → ')} MB`}
           </p>
         )}
+        {/* V0.6 性能历史曲线：同一包名的历次采样连成线，单点读数看不出涨势。 */}
+        {memoryPoints.length > 1 && (
+          <Trend label={`${t('内存 PSS', 'PSS memory')} · ${chartPkg}`} points={memoryPoints} unit="MB" format={value => value.toFixed(0)} />
+        )}
+        {cpuPoints.length > 1 && (
+          <Trend label={`${t('CPU 占用', 'CPU use')} · ${chartPkg}`} points={cpuPoints} unit="%" format={value => value.toFixed(1)} />
+        )}
         {diagnoseError && <p className="dsa-warn" role="alert">{diagnoseError}</p>}
-        {/* V0.5 回归用例：列出现成用例、跑一份、给出逐步结果与报告下载。 */}
+        <div className="dsa-actions" style={{ marginTop: 8 }}>
+          <button disabled={!allowed} onClick={saveReport}>{t('生成诊断报告', 'Build report')}</button>
+        </div>
+      </details>
+      {/* V0.6 用例库：在面板里新建/编辑 cases/*.json，跑过的用例可以一键回放。 */}
+      <details
+        className="dsa-block"
+        onToggle={(event) => {
+          if (event.currentTarget.open && allowed && lib === null && !libBusy) loadLib()
+        }}
+      >
+        <summary style={{ cursor: 'pointer' }}>{t('用例库与回放', 'Case library & replay')}</summary>
+        {!allowed && <p>{t('当前授权范围不允许运行或编辑用例。', 'The current grant does not allow running or editing cases.')}</p>}
         <div className="dsa-fields" style={{ marginTop: 8 }}>
           <label>
-            {t('回归用例', 'Regression case')}
+            {t('要运行的用例', 'Case to run')}
             <select
               value={caseWanted}
-              disabled={!allowed || caseBusy || !cases?.length}
+              disabled={!allowed || caseBusy || !lib?.length}
               onChange={(event) => setCaseWanted(event.target.value)}
             >
-              {(cases ?? []).map(name => <option key={name} value={name}>{name}</option>)}
+              {(lib ?? []).map(name => <option key={name} value={name}>{name}</option>)}
             </select>
           </label>
-          <button disabled={!allowed || caseBusy || !caseWanted} onClick={runCase}>
+          <button disabled={!allowed || caseBusy || !caseWanted} onClick={() => runCase()}>
             {caseBusy ? t('执行中…', 'Running…') : t('运行用例', 'Run case')}
           </button>
           {caseBusy && <button className="dsa-danger" onClick={cancelCase}>{t('取消', 'Cancel')}</button>}
-          <button disabled={!allowed || caseBusy} onClick={loadCases}>{t('刷新用例', 'Reload')}</button>
+          <button disabled={!allowed || caseBusy || libBusy} onClick={loadLib}>{t('刷新清单', 'Reload list')}</button>
           <button disabled={!allowed || caseBusy} onClick={pullReport}>{t('查看上次报告', 'Last report')}</button>
         </div>
-        {cases === null && <p>{t('展开本区块会读一次用例清单。', 'Opening this block loads the case list once.')}</p>}
         {caseInfo && (
           <p className="dsa-record-result" role="status">
             {t(...(CONCLUSION[caseInfo.report.conclusion] ?? ['用例结束', 'Case finished']))}
@@ -838,9 +1098,113 @@ function Snapshots({ t, a, run, start }) {
           </p>
         )}
         {caseError && <p className="dsa-warn" role="alert">{caseError}</p>}
-        <div className="dsa-actions" style={{ marginTop: 8 }}>
-          <button disabled={!allowed} onClick={saveReport}>{t('生成诊断报告', 'Build report')}</button>
-        </div>
+        {lib && !lib.length && <p>{t('cases/ 目录里还没有用例，下面可以直接新建一份。', 'No case in cases/ yet. Create one below.')}</p>}
+
+        <h4 style={{ margin: '12px 0 0' }}>{t('编辑用例', 'Edit case')}</h4>
+        {draft ? (
+          <>
+            <div className="dsa-fields">
+              <label>
+                {t('文件名（cases/ 下）', 'File name (in cases/)')}
+                <input
+                  value={draft.file}
+                  maxLength={60}
+                  autoComplete="off"
+                  spellCheck="false"
+                  disabled={!allowed || libBusy}
+                  onChange={(event) => setDraft({ ...draft, file: event.target.value })}
+                />
+              </label>
+              <label>
+                {t('用例名', 'Case name')}
+                <input
+                  value={draft.name}
+                  maxLength={60}
+                  autoComplete="off"
+                  spellCheck="false"
+                  disabled={!allowed || libBusy}
+                  onChange={(event) => setDraft({ ...draft, name: event.target.value })}
+                />
+              </label>
+            </div>
+            <ol className="dsa-case-steps">
+              {draft.steps.map((step, index) => (
+                <li className="dsa-case-step" key={index}>
+                  <select
+                    value={step.do}
+                    disabled={!allowed || libBusy}
+                    aria-label={t('动作', 'Action')}
+                    onChange={(event) => changeVerb(index, event.target.value)}
+                  >
+                    {VERBS.map(([verb, zh, en]) => <option key={verb} value={verb}>{t(zh, en)}</option>)}
+                  </select>
+                  {STEP_FIELDS[step.do].map(field => (
+                    <label className="dsa-case-field" key={field}>
+                      <span>{t(...FIELD_LABELS[field])}</span>
+                      {step.do === 'key' && field === 'name' ? (
+                        <select
+                          value={step.name}
+                          disabled={!allowed || libBusy}
+                          onChange={(event) => editStep(index, { name: event.target.value })}
+                        >
+                          {STEP_KEYS.map(key => <option key={key} value={key}>{key}</option>)}
+                        </select>
+                      ) : (
+                        <input
+                          value={step[field]}
+                          inputMode={NUMBERS.has(field) ? 'numeric' : 'text'}
+                          autoComplete="off"
+                          spellCheck="false"
+                          disabled={!allowed || libBusy}
+                          onChange={(event) => editStep(index, {
+                            [field]: NUMBERS.has(field) ? Number(event.target.value.replace(/[^\d]/g, '')) : event.target.value,
+                          })}
+                        />
+                      )}
+                    </label>
+                  ))}
+                  <button
+                    className="dsa-danger"
+                    disabled={!allowed || libBusy || draft.steps.length === 1}
+                    aria-label={t('删除这一步', 'Remove this step')}
+                    onClick={() => removeStep(index)}
+                  >×</button>
+                </li>
+              ))}
+            </ol>
+            <div className="dsa-actions" style={{ marginTop: 8 }}>
+              <button disabled={!allowed || libBusy || draft.steps.length >= 40} onClick={addStep}>{t('添加一步', 'Add step')}</button>
+              <button className="dsa-primary" disabled={!allowed || libBusy} onClick={saveCase}>
+                {libBusy ? t('保存中…', 'Saving…') : t('保存用例', 'Save case')}
+              </button>
+              <button className="dsa-danger" disabled={!allowed || libBusy} onClick={deleteCase}>{t('删除用例', 'Delete case')}</button>
+            </div>
+            <p className="dsa-record-hint">{t('保存前服务端会再校验一遍：1–40 步，坐标 0–20000，文字最长 200 字。',
+              'The bridge re-validates before writing: 1–40 steps, coordinates 0–20000, text up to 200 characters.')}</p>
+          </>
+        ) : (
+          <p>{t('展开本区块会读一次 case 清单，选中的用例可以直接改。',
+            'Opening this block loads the case list and opens the selected case.')}</p>
+        )}
+        {libError && <p className="dsa-warn" role="alert">{libError}</p>}
+
+        <h4 style={{ margin: '12px 0 0' }}>{t('运行历史 · 回放', 'Run history · replay')}</h4>
+        {!history.length && <p>{t('本次会话还没有跑过用例。', 'No case has run in this session yet.')}</p>}
+        {history.map(row => (
+          <div className="dsa-row" key={`${row.at}-${row.report?.name ?? row.file}`} style={{ padding: '3px 0' }}>
+            <span className="dsa-mono" style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+              {`${new Date(row.at).toLocaleTimeString()} · ${row.file} · `}
+              {t(...(CONCLUSION[row.conclusion] ?? ['用例结束', 'Case finished']))}
+              {` ${row.passed}/${row.total}`}
+            </span>
+            <span className="dsa-actions">
+              {row.report?.name && (
+                <a href={`/api/android-studio/file?file=${encodeURIComponent(row.report.name)}&key=${encodeURIComponent(key)}`} download={row.report.name}>{t('报告', 'Report')}</a>
+              )}
+              <button disabled={!allowed || caseBusy} onClick={() => replayCase(row.file)}>{t('回放', 'Replay')}</button>
+            </span>
+          </div>
+        ))}
       </details>
     </div>
   )

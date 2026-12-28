@@ -1,4 +1,4 @@
-# DSH 安卓真机助手 · V0.5.0（真机工具测试版）
+# DSH 安卓真机助手 · V0.6.0（真机工具测试版）
 - [Android 调试桥（ADB）](https://developer.android.com/tools/adb?hl=zh-cn)
 - 手机助手构建与人工检查：[android/README.md](./android/README.md)
 
@@ -27,6 +27,7 @@ DSH 左侧栏插件：把一台安卓真机安全地接入本机 DSH，完成**�
 | 应用与文件（V0.3） | 已实现应用列表 / 启动 / 停止 / 卸载、安装插件 apk/、从 Download·DCIM·Documents 导出文件（§8.6），离线单测覆盖 |
 | 模型工具（V0.4/V0.5） | 已实现 android_status / screen / ui / input / app / file / log / perf / case / report 十个工具，共用面板会话与授权校验（§8.7），离线单测覆盖 |
 | 排查与报告（V0.5） | 已实现日志抓取与异常归类、内存/帧统计、诊断报告 Markdown、`cases/` 回归用例执行与报告下载（§8.8），离线单测覆盖 |
+| 用例库与曲线（V0.6） | 已实现面板内新建/编辑/删除 `cases/*.json`、运行历史一键回放、应用标识块与版本号、内存/CPU 曲线（§8.9），离线单测覆盖 |
 | 真机验收（T01/T02/T03/T11/T12 等） | **待真机**，见第 8 节 |
 
 ## 2. 目录结构
@@ -188,13 +189,19 @@ npm run build     # 重新打包 client.js
 
 ### 8.4 V0.2a 实时投屏与接管（实现 + 离线验证，真机待复核）
 
-低频快照每帧约 2 秒，无法用来操作界面。实时投屏改用 `adb shell screenrecord --output-format=h264 --bit-rate 4000000 --time-limit 170 -` 直出 H.264 基本流，浏览器用 `WebCodecs` 的 `VideoDecoder`（`optimizeForLatency`）解码到 `<canvas>`；服务端不转码、不落盘、残留缓冲不超过一个背压窗口（`highWaterMark` 256 KiB）。一段流最长约 170 秒，到点由客户端续接下一段，续接时画面中部短暂显示「正在续播…」。
+低频快照每帧约 2 秒，无法用来操作界面。实时投屏改用 `adb shell screenrecord --output-format=h264 --bit-rate 30000000 --size <W>x<H> --time-limit 170 -` 直出 H.264 基本流，浏览器用 `WebCodecs` 的 `VideoDecoder`（`optimizeForLatency`）解码到 `<canvas>`；服务端不转码、不落盘、残留缓冲不超过一个背压窗口（`highWaterMark` 256 KiB）。一段流最长约 170 秒，到点由客户端续接下一段，续接时画面中部短暂显示「正在续播…」。
+
+**帧率（V0.6 调整）**：原生分辨率（如 2880×1800）编码加解码要吃掉大半时间，实测只有十几帧。现在每段开流前读一次主屏几何（会话里已经读过就直接复用，省掉一次 dumpsys 往返），把长边等比压到 1280（720p 档，宽高对齐 8），码率提到 **30 Mbps**：720p 档在 8 Mbps 下一翻页就发虚，30 Mbps 基本看不出压缩痕迹；链路撑不住时 `screenrecord` 自己会阻塞在写上，表现为帧率下降而不是花屏。方向变了页面会重开一段，尺寸随之换成新的长宽比，不会拉扁。
+
+解码侧以前有两条会把整块投屏打掉的路径，现在都改成了「不丢流」：一是访问单元队列超过 10 就直接抛错（`screenrecord` 一次 flush 常常就是几十个访问单元，开流那一两秒必然触发，表现为「点了投屏一两秒后画面消失」），改成背压——解码器落后就 `await` 等它，等待期间停读，TCP 自然把压力回给 `screenrecord`；二是 120 ms 静默就 `flush` 把缓冲里那截可能就是半帧的数据当一帧交给解码器，截断的关键帧会让 `VideoDecoder` 直接进入 error 状态，现在只发射「看到下一个 NAL 起始码、确定完整」的访问单元。取流本身仍有兜底：中断时原地重连最多三次（显示「画面中断，正在重连…」），三次都失败才降级回截图模式，并把具体原因写在那行提示里。截图模式的自动刷新从 4.5 秒收紧到 2 秒——它仍只是诊断通道，要流畅操作请用实时投屏。
+
+**2026-12-28 修掉的真凶（浏览器一直报 `Decoding error.`）**：取流用的是 `adb shell -T screenrecord …`，而 Windows 上的 `adb shell` 以文本模式输出，会把码流里每个 `0x0a` 翻成 `0x0d 0x0a`——一帧 100 KB 就被插进 400 多个 `0x0d`，SPS 从 `… 6d 0a 13 50` 变成 `… 6d 0d 0a 13 50`，`VideoDecoder` 连第一个关键帧都吃不进去。`-T` 只关掉 PTY，不做换行转换；换成 **`adb exec-out`** 才是原始字节（截图一直是 `exec-out screencap`，所以只有投屏中招）。定位方法值得记住：把服务端真正发出去的字节落盘成文件，再用同一个 `ui/avc.js` 在普通页面离线回放，能复现同一个错误就说明与页面环境无关；把两份文件逐 NAL 一比，多出来的 `0x0d` 一目了然。现在 `test/adb.test.js` 的命令断言里直接钉住了 `exec-out` 和含 `0d 0a` 的原始字节。
 
 **输入**：投屏画布上的点按（位移 < 24 px）、长按（原地按住 ≥ 600 ms，发送同点 900 ms 滑动）、拖动（280 ms 滑动）、滚轮（垂直四分之一屏、160 ms、250 ms 节流）分别走 `videoGesture` / `videoHold` / `videoWheel`，并校验流 ID、画面年龄 ≤ 10 s、坐标 4 位小数。坐标不再按开流时的尺寸换算，而是在派发前重读 `dumpsys window displays` 的 `cur=` 与 `mRotation=`，按**当前**几何映射：手机在取帧后转过方向时，这一次操作被拒绝并记下新几何，页面收到「屏幕方向已变化」即重新开一段流，下一帧到位后同一位置的点按就能命中——旋转不再需要用户手动退出投屏。返回 / 主页 / 最近 / 回车与文字输入在投屏态仍可用，但与手势互斥（正在执行触控时拒绝），避免把一次手势劈成两半。
 
 **截图导出**：`保存截图` / `保存当前画面` 只在用户点击时把已在浏览器内的画面重编码为 PNG 并触发下载（`dsh-phone-<时间戳>-<宽>x<高>.png`），服务端不写文件、不新增凭证，`blob:` URL 在 1 秒后释放。
 
-**离线验证**：`npm test` 63 项通过，投屏相关用例覆盖 SPS 解析与 access unit 切分、8 MiB 帧上限、解码积压拒绝、续流间隔与「仅按请求续流」（`a requested restart reopens one segment and keeps a single owner`）、三类实时手势的坐标换算与拒绝分支（`live hold presses in place and the wheel scrolls a quarter screen`）、旋转后几何重同步（`a rotated phone re-syncs live geometry instead of ending the stream`）、投屏态禁止快照式输入但放行按键、撤销租约即断流、截图导出的文件名与空帧拒绝。
+**离线验证**：`npm test` 105 项通过，投屏相关用例覆盖 SPS 解析与 access unit 切分、8 MiB 帧上限、解码积压拒绝、续流间隔与「仅按请求续流」（`a requested restart reopens one segment and keeps a single owner`）、取流命令必须是 `exec-out` 且原始字节含 `0d 0a` 时不被改写、三类实时手势的坐标换算与拒绝分支（`live hold presses in place and the wheel scrolls a quarter screen`）、旋转后几何重同步（`a rotated phone re-syncs live geometry instead of ending the stream`）、投屏态禁止快照式输入但放行按键、撤销租约即断流、截图导出的文件名与空帧拒绝。
 
 **尚未真机确认**：首帧延迟与操作手感、横竖屏切换后的一次性失败与自动续播、长按与滚轮的命中效果、导航键在投屏态的实际回弹、`保存截图` 的落盘位置。这些需按 §8.3 的授权流程在测试设备上逐项记录，未记录前不得对外声称已通过。
 
@@ -241,7 +248,19 @@ npm run build     # 重新打包 client.js
 
 报告结论固定四种：`passed`（全部通过）、`failed`（断言不过）、`blocked`（没连上、会话结束、授权失效或超时——重连后可接着跑）、`cancelled`（面板上按「取消」，已跑完的步骤保留）。`screenshot` 步骤的图落在会话文件目录，文件名列进报告的 `evidence` 并在面板上直接可点；报告可以用 `android_report` 工具或面板「查看上次报告」回取，不必重跑。仓库自带 `cases/smoke.json` 作为样例。
 
-**离线验证**：日志（落盘、行数与过滤词与级别拒绝）、性能（PSS/CPU/帧耗时）、设备信息、启动耗时、内存趋势、用例（清单、执行报告、截图证据、路径穿越拒绝、报告回取）在 `test/studio.test.js`，工具表完整性、`android_log` / `android_perf` / `android_case` / `android_report` 渲染在 `test/tools.test.js`，用例校验、四种结论与取消在 `test/cases.test.js`，合计 97 例。真机需确认长日志在慢链路上的耗时、`gfxinfo` 与 `framestats` 在目标机型的字段、`df -k /data` 的挂载点写法，以及用例执行时的实际手感。
+**离线验证**：日志（落盘、行数与过滤词与级别拒绝）、性能（PSS/CPU/帧耗时）、设备信息、启动耗时、内存趋势、用例（清单、执行报告、截图证据、路径穿越拒绝、报告回取）在 `test/studio.test.js`，工具表完整性、`android_log` / `android_perf` / `android_case` / `android_report` 渲染在 `test/tools.test.js`，用例校验、四种结论与取消在 `test/cases.test.js`，截止 V0.5 合计 97 例。真机需确认长日志在慢链路上的耗时、`gfxinfo` 与 `framestats` 在目标机型的字段、`df -k /data` 的挂载点写法，以及用例执行时的实际手感。
+
+### 8.9 V0.6 用例库、版本号与性能曲线（实现 + 离线验证，真机待复核）
+
+「用例库与回放」折叠区把 `cases/` 从只读变成可维护：面板里可以选一份现有用例、改名字、增删步骤、换动作（十种动作各有固定的字段表单，坐标与时长只收数字），保存时先由面板的 `caseSave` 把整份 JSON 交给 Host，Host 再用与执行同一条 `plan()` 校验并**规范化后写盘**——写错的字段、超过 16 KB 的正文、跳出 `cases/` 的文件名都会被拒绝，磁盘上不会留下半份文件。读回（`caseRead`）走同一条校验，编辑器看到的是规范形态；删除（`caseDelete`）只删 `cases/` 下一层的 `.json`。面板与工具的授权门是同一套：这三件事都要控制权。
+
+运行历史（`caseHistory`）在会话内留最近 20 次结论——时间、用例文件、四种结论之一与 `passed/total`，每条都带报告文件名，面板上可以直接下载对应报告，或「回放」把同一个用例再跑一遍（新的报告、新的历史条目，不相对于旧报告做断言）。历史挂在会话上，会话结束随文件一起清除，不落盘。
+
+应用列表每行加了标识块（包名散列出的固定色块 + 末段两个字母）与版本号：`读取版本号` 按钮触发一次 `dumpsys package`，Host 按 `Package [...]` 分块解析 `versionName`，只保留第三方包名（最多 400 个），`npm` 侧不做逐包 `dumpsys`（几十次往返在无线调试上会卡住面板）。没有 `versionName` 的包不显示版本，不编造。
+
+「排查与报告」里的性能读数现在会累积成曲线：每次「读取性能」记一个 PSS/CPU/帧 p95 点，每次「内存趋势」把四个采样点一起记入（CPU 记 null，不冒充实测），同包名的采样连成折线，面板显示首末区间与净变化。每个会话最多留 60 个点，超出丢弃最旧的；曲线只画当前包名，混入别的应用就看不出趋势。另外 `uiautomator dump` 失败会重试一次（MIUI/HyperOS 在界面切换时常第一次超时），取消信号仍然立刻生效、不会被重试吞掉。
+
+**离线验证**：用例库的保存/读回/删除/坏内容与路径穿越拒绝、应用版本一次往返解析、性能历史的累积与 60 点上限、用例历史的顺序与报告可下载在 `test/studio.test.js`；`dumpsys package` 的块解析与 dump 重试在 `test/adb.test.js`。全库合计 103 例，`node --test test/*.test.js` 全绿。真机需确认：保存后的用例在目标机型上真的能跑（尤其 `node` 步骤），`dumpsys package` 在装有数百个应用的机器上的耗时，以及曲线在多次采样之间的刷新节奏。
 
 ## 9. 依赖与许可
 

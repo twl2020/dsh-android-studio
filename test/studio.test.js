@@ -174,6 +174,14 @@ function previewStudio({ png = 2400 /* height of a 1080×2400 frame */, scope = 
     pull: async (device, signal, remote, local) => { pulled.push({ remote, local }); return { bytes: 4096 } },
     erase: async (device, file) => { erased.push(file) },
     packages: async () => ['com.example.one', 'com.example.two'],
+    versions: async device => {
+      calls.push({ device, action: 'versions', argv: [] })
+      return { 'com.example.one': '1.2.3', 'com.example.two': '2.0.0-beta.1' }
+    },
+    uiTree: async device => {
+      calls.push({ device, action: 'uiTree', argv: [] })
+      return [{ text: '确定', desc: '', id: '', center: { x: 60, y: 40 }, bounds: { x: 10, y: 20, w: 100, h: 40 } }]
+    },
     launch: async (device, pkg) => { calls.push({ device, action: 'launch', argv: [pkg] }) },
     forceStop: async (device, pkg) => { calls.push({ device, action: 'stop', argv: [pkg] }) },
     uninstall: async (device, pkg) => { calls.push({ device, action: 'uninstall', argv: [pkg] }) },
@@ -658,4 +666,92 @@ test('V0.5 用例证据：截图进会话目录，报告可回取，取消不谎
   await assert.rejects(
     studio.execute({ op: 'caseRun', view: VIEW, key: 'key-1', sid: 'sid-1', file: 'shot.json', level: 'W' }),
     /请求格式不正确/)
+})
+
+test('V0.6 用例库：写盘前按 plan() 校验，读回是规范形态，删除后从清单消失', async () => {
+  const { studio } = previewStudio()
+  const base = { view: VIEW, key: 'key-1', sid: 'sid-1' }
+  const saved = await studio.execute({ op: 'caseSave', ...base, file: 'login.json',
+    body: JSON.stringify({ name: '登录', steps: [{ do: 'tap', x: 10, y: 20 }] }) })
+  assert.deepEqual(saved.cases, ['login.json'])
+  assert.deepEqual(saved.draft, { file: 'login.json', name: '登录', steps: [{ do: 'tap', x: 10, y: 20 }] })
+  assert.deepEqual(JSON.parse(await readFile(join(studio.cases, 'login.json'), 'utf8')),
+    { name: '登录', steps: [{ do: 'tap', x: 10, y: 20 }] })
+
+  // 坏内容一律拒绝，且不留下半份文件。
+  await assert.rejects(studio.execute({ op: 'caseSave', ...base, file: 'bad.json', body: 'not json' }),
+    /不是合法的 JSON/)
+  await assert.rejects(studio.execute({ op: 'caseSave', ...base, file: 'bad.json',
+    body: JSON.stringify({ name: 'x', steps: [{ do: 'reboot' }] }) }), /只支持/)
+  await assert.rejects(studio.execute({ op: 'caseSave', ...base, file: '../escape.json',
+    body: JSON.stringify({ name: 'x', steps: [{ do: 'wait', ms: 1 }] }) }), /用例文件名无效/)
+  await assert.rejects(studio.execute({ op: 'caseSave', ...base, file: 'big.json', body: 'x'.repeat(17 * 1024) }),
+    /超过 16 KB/)
+  assert.equal(await readFile(join(studio.cases, 'bad.json'), 'utf8').catch(() => null), null)
+
+  const read = await studio.execute({ op: 'caseRead', ...base, file: 'login.json' })
+  assert.equal(read.draft.name, '登录')
+  await assert.rejects(studio.execute({ op: 'caseRead', ...base, file: 'nope.json' }), /没有找到/)
+
+  const gone = await studio.execute({ op: 'caseDelete', ...base, file: 'login.json' })
+  assert.deepEqual(gone.cases, [])
+  assert.equal(await readFile(join(studio.cases, 'login.json'), 'utf8').catch(() => null), null)
+})
+
+test('V0.6 应用版本：预览授权即可读，一次往返按包名返回版本号', async () => {
+  const { studio, calls } = previewStudio({ scope: 'preview' })
+  const out = await studio.execute({ op: 'appVersions', view: VIEW, key: 'key-1', sid: 'sid-1' })
+  assert.deepEqual(out.versions, { 'com.example.one': '1.2.3', 'com.example.two': '2.0.0-beta.1' })
+  assert.equal(calls.at(-1).action, 'versions')
+
+  const selfcheck = previewStudio({ scope: 'selfcheck' })
+  await assert.rejects(selfcheck.studio.execute({ op: 'appVersions', view: VIEW, key: 'key-1', sid: 'sid-1' }),
+    /不允许读取应用版本/)
+})
+
+test('V0.6 性能历史：perf 与内存趋势都留采样点，只保留本次会话最近 60 个', async () => {
+  const { studio } = previewStudio()
+  const base = { view: VIEW, key: 'key-1', sid: 'sid-1', pkg: 'com.example.one' }
+  const perf = await studio.execute({ op: 'perf', ...base })
+  assert.equal(perf.history.length, 1)
+  assert.deepEqual({ kind: perf.history[0].kind, pssKb: perf.history[0].pssKb, cpuPct: perf.history[0].cpuPct, p95: perf.history[0].p95 },
+    { kind: 'perf', pssKb: 120345, cpuPct: 12.5, p95: 21 })
+
+  const trend = await studio.execute({ op: 'perfTrend', ...base })
+  assert.equal(trend.history.length, 5, '一次趋势采样留四个点')
+  assert.deepEqual(trend.history.slice(1).map(row => row.kind), ['trend', 'trend', 'trend', 'trend'])
+  assert.ok(trend.history.slice(1).every(row => row.cpuPct === null), '趋势只有内存，不编造 CPU')
+
+  const id = { view: VIEW, key: 'key-1', sid: 'sid-1' }
+  const hist = await studio.execute({ op: 'perfHistory', ...id })
+  assert.equal(hist.history.length, 5)
+
+  for (let index = 0; index < 80; index++) await studio.execute({ op: 'perf', ...base })
+  const capped = await studio.execute({ op: 'perfHistory', ...id })
+  assert.equal(capped.history.length, 60, '曲线最多 60 个点，超出的旧点被丢弃')
+  assert.equal(capped.history.at(-1).kind, 'perf')
+
+  const fresh = previewStudio().studio
+  const empty = await fresh.execute({ op: 'perfHistory', ...id })
+  assert.deepEqual(empty.history, [], '历史不跨会话')
+})
+
+test('V0.6 用例历史：每次运行留一条结论，回放记录可下载对应报告', async () => {
+  const { studio } = previewStudio()
+  await mkdir(studio.cases, { recursive: true })
+  await writeFile(join(studio.cases, 'smoke.json'), JSON.stringify({
+    name: '冒烟用例', steps: [{ do: 'key', name: 'HOME' }, { do: 'wait', ms: 10 }],
+  }))
+  const base = { view: VIEW, key: 'key-1', sid: 'sid-1', file: 'smoke.json' }
+  const first = await studio.execute({ op: 'caseRun', ...base })
+  const second = await studio.execute({ op: 'caseRun', ...base })
+  const history = await studio.execute({ op: 'caseHistory', view: VIEW, key: 'key-1', sid: 'sid-1' })
+  assert.equal(history.history.length, 2)
+  assert.deepEqual({ file: history.history[0].file, conclusion: history.history[0].conclusion,
+    passed: history.history[0].passed, total: history.history[0].total },
+    { file: 'smoke.json', conclusion: 'passed', passed: 2, total: 2 })
+  assert.equal(history.history[0].report.name, second.file.name, '最新一条排在最前')
+  assert.equal(history.history[1].report.name, first.file.name)
+  assert.ok(studio.downloadFile('key-1', history.history[0].report.name).endsWith(second.file.name),
+    '历史里的报告仍在会话下载白名单内')
 })

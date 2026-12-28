@@ -120,6 +120,26 @@
 .dsa-record-result a { color: var(--accent); font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }
 .dsa-record-result a:hover { color: color-mix(in srgb, var(--accent) 80%, var(--ink)); }
 .dsa-record-result a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+/* V0.6 应用标识块：系统不提供跨进程图标导出，用包名散列出的色块代替，
+   同一应用每次都是同一块颜色，不额外走图片通道。 */
+.dsa-app { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.dsa-app-icon { display: inline-grid; place-items: center; flex: 0 0 22px; width: 22px; height: 22px; border-radius: 6px; color: #fff; font: 600 10px/1 ui-sans-serif, system-ui, sans-serif; letter-spacing: 0.02em; text-transform: uppercase; }
+.dsa-app-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dsa-app-version { flex: none; color: var(--muted); font-size: 11px; }
+/* V0.6 性能曲线：一条折线加首末值，容器宽度自适应。 */
+.dsa-chart { margin: 12px 0 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--sub); color: var(--accent); }
+.dsa-chart figcaption { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; color: var(--muted); font-size: 12px; margin-bottom: 6px; }
+.dsa-chart figcaption strong { color: var(--ink); font-weight: 600; }
+.dsa-chart svg { display: block; width: 100%; height: 72px; overflow: visible; }
+.dsa-chart circle { fill: currentColor; }
+.dsa-chart p { margin: 6px 0 0; font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
+/* V0.6 用例库编辑器：一步一行，窄屏自动折行。 */
+.dsa-case-steps { list-style: none; margin: 10px 0 0; padding: 0; }
+.dsa-case-step { display: flex; align-items: end; gap: 8px; flex-wrap: wrap; padding: 8px 0; border-top: 1px dashed var(--line); }
+.dsa-case-step > select { flex: 0 1 132px; }
+.dsa-case-field { display: flex; flex-direction: column; gap: 2px; flex: 0 1 96px; min-width: 72px; }
+.dsa-case-field > span { font-size: 11px; color: var(--muted); }
+.dsa-case-step > button { flex: none; }
 .dsa footer { display: flex; align-items: flex-start; gap: 8px; margin: 18px 0 28px; }
 .dsa-dialog { border: 1px solid var(--edge); border-radius: 15px; background: var(--dsw-alias-bg-overlay); color: var(--ink); padding: 24px; width: min(460px, 92vw); max-height: 90vh; margin: auto; }
 .dsa-dialog::backdrop { background: color-mix(in srgb, var(--muted) 36%, transparent); }

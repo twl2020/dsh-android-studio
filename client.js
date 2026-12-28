@@ -160,12 +160,6 @@ var import_react2 = __toESM(require("react"), 1);
 var LIMIT = 8 * 1024 * 1024;
 function annexB(emit) {
   let buf = new Uint8Array(65536), used = 0, scan = 0, slice = false, key = false, codec;
-  function flush() {
-    if (!slice) return;
-    emit(buf.slice(0, used), key, codec);
-    used = scan = 0;
-    slice = key = false;
-  }
   function push(bytes) {
     if (used + bytes.length > LIMIT) throw new Error("AVC frame limit");
     if (used + bytes.length > buf.length) {
@@ -199,54 +193,98 @@ function annexB(emit) {
       scan += 4;
     }
   }
-  return { push, flush };
+  return { push };
 }
 async function decode(response, signal, paint, fail) {
   if (!response.ok || !response.headers.get("content-type")?.startsWith("video/h264")) throw new Error("video unavailable");
   const reader = response.body.getReader();
-  let idle, codec, started = false, timestamp = 0;
-  const decoder = new VideoDecoder({
-    output(frame) {
-      try {
-        if (!signal.aborted) paint(frame);
-      } catch {
-        fail();
-      } finally {
-        frame.close();
+  let codec, frames = 0, timestamp = 0, needKey = true, dead = false;
+  let mode = "prefer-software";
+  let decoder, replay;
+  const pending = [];
+  function unit(data, key, at) {
+    return new EncodedVideoChunk({ type: key ? "key" : "delta", timestamp: at, data });
+  }
+  function open(acceleration) {
+    if (decoder && decoder.state !== "closed") decoder.close();
+    mode = acceleration;
+    codec = void 0;
+    needKey = true;
+    decoder = new VideoDecoder({
+      output(frame) {
+        frames++;
+        try {
+          if (!signal.aborted) paint(frame);
+        } catch {
+          fail();
+        } finally {
+          frame.close();
+        }
+      },
+      error(error) {
+        if (dead) return;
+        const next = mode === "prefer-software" ? "no-preference" : null;
+        if (!next) {
+          dead = true;
+          fail(error);
+          return;
+        }
+        open(next);
       }
-    },
-    error: fail
-  });
-  const parser = annexB((data, key, profile) => {
-    if (!profile || !started && !key) return;
-    if (profile !== codec) {
-      decoder.configure({ codec: profile, optimizeForLatency: true });
-      codec = profile;
+    });
+    if (replay) {
+      codec = replay.codec;
+      configure();
+      decoder.decode(unit(replay.data, true, replay.at));
+      needKey = false;
     }
-    if (decoder.decodeQueueSize > 10) throw new Error("decoder backlog");
-    started = true;
+  }
+  function configure() {
+    const base = { codec, optimizeForLatency: true, hardwareAcceleration: mode };
+    try {
+      decoder.configure({ ...base, avc: { format: "annexb" } });
+    } catch {
+      decoder.configure(base);
+    }
+  }
+  open("prefer-software");
+  const parser = annexB((data, key, profile) => {
+    if (dead || !profile || needKey && !key) return;
+    if (codec !== profile) {
+      codec = profile;
+      configure();
+    }
+    needKey = false;
     timestamp = Math.max(timestamp + 1, Math.round(performance.now() * 1e3));
-    decoder.decode(new EncodedVideoChunk({ type: key ? "key" : "delta", timestamp, data }));
+    if (key) replay = { data, codec: profile, at: timestamp };
+    pending.push(unit(data, key, timestamp));
   });
+  async function drain() {
+    while (pending.length && !signal.aborted) {
+      if (dead || decoder.state !== "configured") {
+        pending.length = 0;
+        return;
+      }
+      if (decoder.decodeQueueSize > 8) {
+        await new Promise((resolve) => setTimeout(resolve, 3));
+        continue;
+      }
+      decoder.decode(pending.shift());
+    }
+  }
   try {
     while (!signal.aborted) {
       const { done, value } = await reader.read();
       if (done || signal.aborted) break;
-      clearTimeout(idle);
       parser.push(value);
-      idle = setTimeout(() => {
-        try {
-          parser.flush();
-        } catch {
-          fail();
-        }
-      }, 120);
+      await drain();
     }
   } finally {
-    clearTimeout(idle);
+    pending.length = 0;
     if (decoder.state !== "closed") decoder.close();
     reader.releaseLock();
   }
+  if (!signal.aborted && !frames) throw new Error("解码器没有输出画面");
 }
 
 // ui/continuous.js
@@ -534,10 +572,14 @@ function Live({ t, a, run, leave }) {
     const surface = canvas.current;
     const ctx = surface.getContext("2d", { alpha: false });
     let count = 0, since = performance.now();
-    function fail() {
+    let drawn = 0;
+    let why = "";
+    function fail(error) {
       if (signal.aborted) return;
+      const reason = error?.message ?? (typeof error === "string" ? error : "");
+      why = reason || "unknown";
       abort.abort();
-      leave(true);
+      leave(true, reason);
     }
     function paint(frame, stream2) {
       const w = frame.displayWidth, h2 = frame.displayHeight;
@@ -547,6 +589,7 @@ function Live({ t, a, run, leave }) {
         surface.height = h2;
       }
       ctx.drawImage(frame, 0, 0, w, h2);
+      drawn++;
       if (input.frame?.stream !== stream2 || input.frame.width !== w || input.frame.height !== h2) {
         cancel();
         input.frame = { stream: stream2, width: w, height: h2 };
@@ -565,7 +608,6 @@ function Live({ t, a, run, leave }) {
       }
     }
     async function start() {
-      if (!window.VideoDecoder || !window.EncodedVideoChunk || !ctx) return fail();
       const handle = {};
       stream.current = handle;
       await continuous(signal, async (part, ready) => {
@@ -574,11 +616,21 @@ function Live({ t, a, run, leave }) {
           cancel();
           input.frame = null;
         }, { once: true });
-        const response = await run.video({ key, sid }, part, stream2);
-        if (!part.aborted) await decode(response, part, (frame) => {
-          ready();
-          paint(frame, stream2);
-        }, fail);
+        try {
+          const response = await run.video(
+            { key, sid },
+            part,
+            stream2,
+            () => `${why || "no-error"} · ${drawn} frames`
+          );
+          if (!part.aborted) await decode(response, part, (frame) => {
+            ready();
+            paint(frame, stream2);
+          }, fail);
+        } catch (error) {
+          fail(error);
+          throw error;
+        }
       }, () => {
         count = 0;
         since = performance.now();
@@ -587,13 +639,31 @@ function Live({ t, a, run, leave }) {
         popup.current?.mirror(surface);
         setStats(t("正在续播…", "Resuming stream…"));
       }, void 0, handle);
-      fail();
+      if (!signal.aborted) throw new Error("视频流已结束");
     }
-    start().catch(fail);
+    async function boot() {
+      if (!window.VideoDecoder || !window.EncodedVideoChunk || !ctx) return fail();
+      let last;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          await start();
+          if (!signal.aborted) fail();
+          return;
+        } catch (error) {
+          last = error;
+          if (signal.aborted) return;
+          if (attempt === 2) return fail(last);
+          setStats(t("画面中断，正在重连…", "Stream interrupted, reconnecting…"));
+          await new Promise((resolve) => setTimeout(resolve, 600));
+        }
+      }
+    }
+    boot().catch(fail);
     return () => {
       window.removeEventListener("blur", cancel);
       window.removeEventListener("resize", cancel);
       document.removeEventListener("fullscreenchange", cancel);
+      if (!why) why = "page closed";
       abort.abort();
       popup.current?.close();
       surface.width = 0;
@@ -660,7 +730,7 @@ function Live({ t, a, run, leave }) {
 }
 
 // ui/preview.jsx
-var REFRESH_MS = 4500;
+var REFRESH_MS = 2e3;
 var TAP_SLOP = 24;
 var HOLD_MS2 = 600;
 var CONCLUSION = {
@@ -671,16 +741,124 @@ var CONCLUSION = {
 };
 var KEYS = [["BACK", "back", "返回", "Back"], ["HOME", "home", "主页", "Home"], ["RECENTS", "recent", "最近", "Recent"]];
 var round = (value) => value.toFixed(4);
-function Preview({ t, a, run }) {
-  const [video, setVideo] = (0, import_react3.useState)(false);
-  const [warning, setWarning] = (0, import_react3.useState)(false);
-  if (video) return /* @__PURE__ */ import_react3.default.createElement(Live, { t, a, run, leave: (failed) => {
-    setWarning(failed);
-    setVideo(false);
-  } });
-  return /* @__PURE__ */ import_react3.default.createElement(import_react3.default.Fragment, null, warning && /* @__PURE__ */ import_react3.default.createElement("p", { role: "status", className: "dsa-warn" }, t("实时流已结束或解码不可用，已切回截图预览。", "Stream ended or decoder unavailable. Back to snapshots.")), /* @__PURE__ */ import_react3.default.createElement(Snapshots, { t, a, run, start: () => setVideo(true) }));
+var VERBS = [
+  ["tap", "点击", "Tap"],
+  ["long", "长按", "Long press"],
+  ["swipe", "滑动", "Swipe"],
+  ["key", "按键", "Key"],
+  ["text", "输入文字", "Text"],
+  ["node", "按文字点击控件", "Tap node"],
+  ["launch", "启动应用", "Launch"],
+  ["stop", "停止应用", "Stop app"],
+  ["wait", "等待", "Wait"],
+  ["screenshot", "截图", "Screenshot"]
+];
+var STEP_FIELDS = {
+  launch: ["pkg"],
+  stop: ["pkg"],
+  wait: ["ms"],
+  tap: ["x", "y"],
+  long: ["x", "y"],
+  swipe: ["x", "y", "toX", "toY", "ms"],
+  text: ["text"],
+  key: ["name"],
+  node: ["text"],
+  screenshot: ["as"]
+};
+var NUMBERS = /* @__PURE__ */ new Set(["x", "y", "toX", "toY", "ms"]);
+var STEP_KEYS = ["HOME", "BACK", "RECENTS", "ENTER"];
+var FIELD_LABELS = {
+  x: ["X", "X"],
+  y: ["Y", "Y"],
+  toX: ["终点 X", "To X"],
+  toY: ["终点 Y", "To Y"],
+  ms: ["时长 ms", "Duration ms"],
+  pkg: ["应用包名", "Package"],
+  text: ["文字", "Text"],
+  name: ["按键", "Key"],
+  as: ["截图名", "Shot name"]
+};
+var BLANK = {
+  tap: { x: 540, y: 1200 },
+  long: { x: 540, y: 1200 },
+  swipe: { x: 540, y: 1800, toX: 540, toY: 600, ms: 300 },
+  key: { name: "HOME" },
+  text: { text: "" },
+  node: { text: "" },
+  launch: { pkg: "" },
+  stop: { pkg: "" },
+  wait: { ms: 500 },
+  screenshot: { as: "step" }
+};
+function blankStep(verb) {
+  return { do: verb, ...BLANK[verb] };
 }
-function Snapshots({ t, a, run, start }) {
+function caseBody(draft) {
+  return {
+    name: draft.name.trim(),
+    steps: draft.steps.map((step) => {
+      const out = { do: step.do };
+      for (const field of STEP_FIELDS[step.do]) {
+        out[field] = NUMBERS.has(field) ? Number(step[field]) : step[field];
+      }
+      return out;
+    })
+  };
+}
+function monogram(pkg) {
+  const tail = pkg.split(".").filter(Boolean).pop() ?? pkg;
+  return tail.slice(0, 2).toUpperCase();
+}
+function tint(pkg) {
+  let hash = 0;
+  for (let index = 0; index < pkg.length; index++) hash = (hash * 31 + pkg.charCodeAt(index)) % 360;
+  return `hsl(${hash} 42% 42%)`;
+}
+function Trend({ label, points, unit, format = (value) => value.toFixed(0) }) {
+  if (points.length < 2) return null;
+  const W = 320;
+  const H = 72;
+  const PAD = 8;
+  const values = points.map((point2) => point2.value);
+  const max = Math.max(...values);
+  const min = Math.min(...values);
+  const span = max - min || 1;
+  const x = (index) => PAD + index * (W - PAD * 2) / (points.length - 1);
+  const y = (value) => H - PAD - (value - min) / span * (H - PAD * 2);
+  const line = points.map((point2, index) => `${index === 0 ? "M" : "L"}${x(index).toFixed(1)} ${y(point2.value).toFixed(1)}`).join(" ");
+  const first = points[0].value;
+  const last = values[values.length - 1];
+  const rise = last - first;
+  return /* @__PURE__ */ import_react3.default.createElement("figure", { className: "dsa-chart" }, /* @__PURE__ */ import_react3.default.createElement("figcaption", null, /* @__PURE__ */ import_react3.default.createElement("strong", null, label), /* @__PURE__ */ import_react3.default.createElement("span", null, `${format(min)}–${format(max)} ${unit}`)), /* @__PURE__ */ import_react3.default.createElement(
+    "svg",
+    {
+      viewBox: `0 0 ${W} ${H}`,
+      role: "img",
+      "aria-label": `${label}: ${values.map(format).join(", ")} ${unit}`,
+      preserveAspectRatio: "none"
+    },
+    /* @__PURE__ */ import_react3.default.createElement("path", { d: line, fill: "none", stroke: "currentColor", strokeWidth: "1.6", strokeLinejoin: "round", strokeLinecap: "round" }),
+    points.map((point2, index) => /* @__PURE__ */ import_react3.default.createElement("circle", { key: point2.at ?? index, cx: x(index), cy: y(point2.value), r: index === values.length - 1 ? 2.6 : 1.6 }))
+  ), /* @__PURE__ */ import_react3.default.createElement("p", { className: "dsa-mono" }, values.map(format).join(" → "), ` ${unit} · ${rise >= 0 ? "+" : ""}${format(rise)}`));
+}
+function Preview({ t, a, run, poll }) {
+  const [video, setVideo] = (0, import_react3.useState)(false);
+  const [warning, setWarning] = (0, import_react3.useState)("");
+  if (video) return /* @__PURE__ */ import_react3.default.createElement(
+    Live,
+    {
+      t,
+      a,
+      run,
+      leave: (failed, reason) => {
+        setWarning(failed ? String(reason ?? "") : "");
+        setVideo(false);
+      }
+    }
+  );
+  return /* @__PURE__ */ import_react3.default.createElement(import_react3.default.Fragment, null, warning !== "" && /* @__PURE__ */ import_react3.default.createElement("p", { role: "status", className: "dsa-warn" }, t("实时流已断开，已切回截图预览。", "Live stream ended. Back to snapshots."), warning ? `（${warning}）` : ""), /* @__PURE__ */ import_react3.default.createElement(Snapshots, { t, a, run, poll, start: () => setVideo(true) }));
+}
+function Snapshots({ t, a, run, poll, start }) {
   const [shot, setShot] = (0, import_react3.useState)(null);
   const [note, setNote] = (0, import_react3.useState)("");
   const [busy, setBusy] = (0, import_react3.useState)(false);
@@ -706,11 +884,17 @@ function Snapshots({ t, a, run, start }) {
   const [trend, setTrend] = (0, import_react3.useState)(null);
   const [diagnoseBusy, setDiagnoseBusy] = (0, import_react3.useState)("");
   const [diagnoseError, setDiagnoseError] = (0, import_react3.useState)("");
-  const [cases, setCases] = (0, import_react3.useState)(null);
   const [caseWanted, setCaseWanted] = (0, import_react3.useState)("");
   const [caseBusy, setCaseBusy] = (0, import_react3.useState)(false);
   const [caseInfo, setCaseInfo] = (0, import_react3.useState)(null);
   const [caseError, setCaseError] = (0, import_react3.useState)("");
+  const [lib, setLib] = (0, import_react3.useState)(null);
+  const [draft, setDraft] = (0, import_react3.useState)(null);
+  const [libBusy, setLibBusy] = (0, import_react3.useState)(false);
+  const [libError, setLibError] = (0, import_react3.useState)("");
+  const [history, setHistory] = (0, import_react3.useState)([]);
+  const [versions, setVersions] = (0, import_react3.useState)(null);
+  const [perfHistory, setPerfHistory] = (0, import_react3.useState)([]);
   const recordingRef = (0, import_react3.useRef)(false);
   const drag = (0, import_react3.useRef)(null);
   const panel = (0, import_react3.useRef)(null);
@@ -798,11 +982,11 @@ function Snapshots({ t, a, run, start }) {
     running.current = true;
     setBusy(true);
     try {
-      const value = await call("screen", { key, sid });
-      if (!live.current) return;
+      const value = poll ? await poll("screen", { key, sid }) : await call("screen", { key, sid });
+      if (!live.current || value?.skipped) return;
       const screen = value?.screen;
       if (!screen) {
-        setNote(t("没有取到画面，请再试一次。", "No frame returned. Try again."));
+        setNote(value?.error || t("没有取到画面，请再试一次。", "No frame returned. Try again."));
         return;
       }
       setNote("");
@@ -813,7 +997,7 @@ function Snapshots({ t, a, run, start }) {
       running.current = false;
       if (live.current) setBusy(false);
     }
-  }, [call, key, sid, t]);
+  }, [call, key, sid, poll, t]);
   const again = (0, import_react3.useRef)(open);
   again.current = open;
   async function record() {
@@ -875,6 +1059,21 @@ function Snapshots({ t, a, run, start }) {
   function stopApp(pkg) {
     appCall("appStop", { pkg });
   }
+  async function loadVersions() {
+    if (appBusy) return;
+    setAppBusy(true);
+    setAppsError("");
+    try {
+      const value = await latest.current("appVersions", { key, sid });
+      if (!live.current) return;
+      if (value?.versions && typeof value.versions === "object") setVersions(value.versions);
+      else setAppsError(t("没有取到版本号，请重试。", "No versions returned. Try again."));
+    } catch (error) {
+      if (live.current) setAppsError(error.message);
+    } finally {
+      if (live.current) setAppBusy(false);
+    }
+  }
   function uninstallApp(pkg) {
     if (!window.confirm(t(`卸载 ${pkg}？应用将从手机移除，此操作不可撤销。`, `Uninstall ${pkg}? The app will be removed from the phone and this cannot be undone.`))) return;
     appCall("appUninstall", { pkg }).then((value) => {
@@ -918,6 +1117,7 @@ function Snapshots({ t, a, run, start }) {
     if (!pkg) return;
     diagnose("perf", { pkg }, (value) => {
       if (value.perf) setPerf(value.perf);
+      if (Array.isArray(value.history)) setPerfHistory(value.history);
     });
   }
   function readStartup() {
@@ -932,37 +1132,27 @@ function Snapshots({ t, a, run, start }) {
     if (!pkg) return;
     diagnose("perfTrend", { pkg }, (value) => {
       if (value.trend) setTrend(value.trend);
+      if (Array.isArray(value.history)) setPerfHistory(value.history);
     });
   }
-  async function loadCases() {
-    if (caseBusy) return;
+  async function runCase(file = caseWanted) {
+    if (caseBusy || !file) return;
     setCaseBusy(true);
     setCaseError("");
     try {
-      const value = await latest.current("caseList", { key, sid });
-      if (!live.current) return;
-      const list = Array.isArray(value?.cases) ? value.cases : [];
-      setCases(list);
-      setCaseWanted((current) => list.includes(current) ? current : list[0] ?? "");
+      const value = await latest.current("caseRun", { key, sid, file });
+      if (!live.current || !value?.report) return;
+      setCaseInfo({ report: value.report, file: value.file });
+      loadHistory();
     } catch (error) {
       if (live.current) setCaseError(error.message);
     } finally {
       if (live.current) setCaseBusy(false);
     }
   }
-  async function runCase() {
-    if (caseBusy || !caseWanted) return;
-    setCaseBusy(true);
-    setCaseError("");
-    try {
-      const value = await latest.current("caseRun", { key, sid, file: caseWanted });
-      if (!live.current || !value?.report) return;
-      setCaseInfo({ report: value.report, file: value.file });
-    } catch (error) {
-      if (live.current) setCaseError(error.message);
-    } finally {
-      if (live.current) setCaseBusy(false);
-    }
+  async function replayCase(file) {
+    setCaseWanted(file);
+    await runCase(file);
   }
   async function cancelCase() {
     if (!caseBusy) return;
@@ -981,6 +1171,91 @@ function Snapshots({ t, a, run, start }) {
       setCaseInfo({ report: value.report, file: value.file });
     } catch (error) {
       if (live.current) setCaseError(error.message);
+    }
+  }
+  async function libCall(op, params) {
+    setLibBusy(true);
+    setLibError("");
+    try {
+      const value = await latest.current(op, { key, sid, ...params });
+      if (live.current && !value) setLibError(t("操作没有返回结果，请重试。", "No result returned. Try again."));
+      return value;
+    } catch (error) {
+      if (live.current) setLibError(error.message);
+      return void 0;
+    } finally {
+      if (live.current) setLibBusy(false);
+    }
+  }
+  async function loadHistory() {
+    try {
+      const value = await latest.current("caseHistory", { key, sid });
+      if (live.current && Array.isArray(value?.history)) setHistory(value.history);
+    } catch {
+    }
+  }
+  async function readCase(file) {
+    const value = await libCall("caseRead", { file });
+    if (value?.draft && live.current) setDraft(value.draft);
+  }
+  async function loadLib() {
+    const value = await libCall("caseList");
+    if (!value || !live.current) return;
+    const list = Array.isArray(value.cases) ? value.cases : [];
+    setLib(list);
+    setCaseWanted((current) => list.includes(current) ? current : list[0] ?? "");
+    if (!draft) {
+      if (list.length) await readCase(list[0]);
+      else setDraft({ file: "case.json", name: t("新用例", "New case"), steps: [blankStep("tap")] });
+    }
+    await loadHistory();
+  }
+  async function saveCase() {
+    if (!draft || libBusy) return;
+    const typed = draft.file.trim();
+    const file = /\.json$/i.test(typed) ? typed : `${typed}.json`;
+    const value = await libCall("caseSave", { file, body: JSON.stringify(caseBody(draft)) });
+    if (!value || !live.current) return;
+    if (Array.isArray(value.cases)) setLib(value.cases);
+    if (value.draft) setDraft(value.draft);
+  }
+  async function deleteCase() {
+    if (!draft || libBusy) return;
+    const file = draft.file.trim();
+    if (!window.confirm(t(
+      `删除用例 ${file}？文件会从插件 cases/ 目录移除。`,
+      `Delete ${file}? The file is removed from the plugin cases/ folder.`
+    ))) return;
+    const value = await libCall("caseDelete", { file });
+    if (!value || !live.current) return;
+    const remaining = Array.isArray(value.cases) ? value.cases : [];
+    setLib(remaining);
+    setCaseWanted(remaining[0] ?? "");
+    setDraft({ file: "case.json", name: t("新用例", "New case"), steps: [blankStep("tap")] });
+  }
+  function editStep(index, patch) {
+    setDraft((current) => current && {
+      ...current,
+      steps: current.steps.map((step, at) => at === index ? { ...step, ...patch } : step)
+    });
+  }
+  function changeVerb(index, verb) {
+    setDraft((current) => current && {
+      ...current,
+      steps: current.steps.map((step, at) => at === index ? blankStep(verb) : step)
+    });
+  }
+  function addStep() {
+    setDraft((current) => current && { ...current, steps: [...current.steps, blankStep("tap")] });
+  }
+  function removeStep(index) {
+    setDraft((current) => current && { ...current, steps: current.steps.filter((_, at) => at !== index) });
+  }
+  async function loadPerfHistory() {
+    try {
+      const value = await latest.current("perfHistory", { key, sid });
+      if (live.current && Array.isArray(value?.history)) setPerfHistory(value.history);
+    } catch {
     }
   }
   function saveReport() {
@@ -1019,9 +1294,15 @@ function Snapshots({ t, a, run, start }) {
     setHealth(null);
     setStartup(null);
     setTrend(null);
+    setVersions(null);
+    setPerfHistory([]);
+    setHistory([]);
+    setLib(null);
+    setDraft(null);
     again.current();
     if (canRead) {
-      latest.current("health", { key, sid }).then((value) => {
+      ;
+      (poll ?? latest.current)("health", { key, sid }).then((value) => {
         if (live.current && value?.health) setHealth(value.health);
       }).catch(() => {
       });
@@ -1097,6 +1378,9 @@ function Snapshots({ t, a, run, start }) {
   }
   const front = shot?.focus?.startsWith("dev.dsh.androidassistant");
   const dark = shot && !front && shot.bytes < 6e4;
+  const chartPkg = perfPkg.trim() || perf?.pkg || "";
+  const memoryPoints = perfHistory.filter((row) => row.pkg === chartPkg && row.pssKb != null).map((row) => ({ at: row.at, value: row.pssKb / 1024 }));
+  const cpuPoints = perfHistory.filter((row) => row.pkg === chartPkg && row.cpuPct != null).map((row) => ({ at: row.at, value: row.cpuPct }));
   return /* @__PURE__ */ import_react3.default.createElement("div", { ref: panel, className: "dsa-block dsa-preview" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "dsa-row" }, /* @__PURE__ */ import_react3.default.createElement("h3", null, /* @__PURE__ */ import_react3.default.createElement(Icon, { name: "display" }), t("低频预览 · 仅本机", "Low-rate preview · local only")), /* @__PURE__ */ import_react3.default.createElement("div", { className: "dsa-actions" }, /* @__PURE__ */ import_react3.default.createElement("button", { className: "dsa-primary", disabled: busy || recording || a.recording, onClick: start }, allowed ? t("实时投屏 · 可操作", "Live · interactive") : t("实时投屏 · 只读", "Live · view only")), taken && /* @__PURE__ */ import_react3.default.createElement("button", { onClick: () => transfer(false) }, t("收回操作权", "Take back control")), /* @__PURE__ */ import_react3.default.createElement("button", { onClick: detach }, detached ? t("关闭独立窗口", "Close window") : t("独立窗口", "Open window")), full && /* @__PURE__ */ import_react3.default.createElement("button", { className: "dsa-danger", onClick: () => run("stop", { key, sid }) }, t("立即停止", "Stop now")), document.fullscreenEnabled && /* @__PURE__ */ import_react3.default.createElement("button", { onClick: async () => {
     try {
       if (full) await document.exitFullscreen();
@@ -1104,7 +1388,7 @@ function Snapshots({ t, a, run, start }) {
     } catch {
       setNote(t("浏览器未允许切换全屏。", "Fullscreen unavailable."));
     }
-  } }, full ? t("退出全屏", "Exit fullscreen") : t("全屏预览", "Fullscreen")))), health && /* @__PURE__ */ import_react3.default.createElement("p", { className: "dsa-mono", role: "status" }, `Android ${health.release ?? "—"}（API ${health.sdk ?? "—"}）`, ` · ${t("电量", "Battery")} ${health.battery ?? "—"}%`, ` · ${t("剩余存储", "Free storage")} ${health.freeMb == null ? "—" : `${(health.freeMb / 1024).toFixed(1)} GB`}`), !shot ? /* @__PURE__ */ import_react3.default.createElement(import_react3.default.Fragment, null, /* @__PURE__ */ import_react3.default.createElement("p", null, canInput ? t("自动刷新每 4.5 秒尝试取一帧。点击、长按或拖动可操作手机。", "Auto refresh attempts a frame every 4.5 seconds. Tap, hold or drag to operate the phone.") : t("自动刷新每 4.5 秒尝试取一帧。本次授权仅可查看，不能点击或输入。", "Auto refresh attempts a frame every 4.5 seconds. This grant is view only: no taps, no input.")), /* @__PURE__ */ import_react3.default.createElement("button", { className: "dsa-primary", disabled: busy, onClick: open }, busy ? t("正在取画面…", "Taking a frame…") : t("打开画面", "Open preview"))) : /* @__PURE__ */ import_react3.default.createElement(import_react3.default.Fragment, null, /* @__PURE__ */ import_react3.default.createElement("div", { className: canInput ? "dsa-screen dsa-interactive" : "dsa-screen", style: { aspectRatio: `${shot.width} / ${shot.height}` } }, /* @__PURE__ */ import_react3.default.createElement(
+  } }, full ? t("退出全屏", "Exit fullscreen") : t("全屏预览", "Fullscreen")))), health && /* @__PURE__ */ import_react3.default.createElement("p", { className: "dsa-mono", role: "status" }, `Android ${health.release ?? "—"}（API ${health.sdk ?? "—"}）`, ` · ${t("电量", "Battery")} ${health.battery ?? "—"}%`, ` · ${t("剩余存储", "Free storage")} ${health.freeMb == null ? "—" : `${(health.freeMb / 1024).toFixed(1)} GB`}`), !shot ? /* @__PURE__ */ import_react3.default.createElement(import_react3.default.Fragment, null, /* @__PURE__ */ import_react3.default.createElement("p", null, canInput ? t("自动刷新每 2 秒尝试取一帧。点击、长按或拖动可操作手机。", "Auto refresh attempts a frame every 2 seconds. Tap, hold or drag to operate the phone.") : t("自动刷新每 2 秒尝试取一帧。本次授权仅可查看，不能点击或输入。", "Auto refresh attempts a frame every 2 seconds. This grant is view only: no taps, no input.")), /* @__PURE__ */ import_react3.default.createElement("button", { className: "dsa-primary", disabled: busy, onClick: open }, busy ? t("正在取画面…", "Taking a frame…") : t("打开画面", "Open preview"))) : /* @__PURE__ */ import_react3.default.createElement(import_react3.default.Fragment, null, /* @__PURE__ */ import_react3.default.createElement("div", { className: canInput ? "dsa-screen dsa-interactive" : "dsa-screen", style: { aspectRatio: `${shot.width} / ${shot.height}` } }, /* @__PURE__ */ import_react3.default.createElement(
     "img",
     {
       ref: imageRef,
@@ -1156,7 +1440,7 @@ function Snapshots({ t, a, run, start }) {
     /* @__PURE__ */ import_react3.default.createElement("button", { disabled: !text.trim() }, t("发送", "Send"))
   ), /* @__PURE__ */ import_react3.default.createElement("small", null, shot.width, "×", shot.height, " · ", shot.width > shot.height ? t("横屏", "Landscape") : t("竖屏", "Portrait"), shot.focus && ` · ${shot.focus.split(" ").pop()}`, " · ", canInput ? t("坐标 10 秒内有效", "Coordinates stay valid for 10 s") : t("仅查看，不可点击或输入", "View only: no taps, no input"))), note && /* @__PURE__ */ import_react3.default.createElement("p", { className: "dsa-warn", role: "status" }, note), /* @__PURE__ */ import_react3.default.createElement("details", { className: "dsa-block", onToggle: (event) => {
     if (event.currentTarget.open && apps === null && !appBusy) loadApps();
-  } }, /* @__PURE__ */ import_react3.default.createElement("summary", { style: { cursor: "pointer" } }, t("应用与文件", "Apps & files")), !allowed && /* @__PURE__ */ import_react3.default.createElement("p", null, t("当前授权范围不允许修改手机。", "The current grant does not allow changing the phone.")), /* @__PURE__ */ import_react3.default.createElement("div", { className: "dsa-actions", style: { marginTop: 8 } }, /* @__PURE__ */ import_react3.default.createElement("button", { disabled: appBusy || !canList, onClick: loadApps }, t("刷新列表", "Refresh list"))), appsError && /* @__PURE__ */ import_react3.default.createElement("p", { className: "dsa-warn", role: "alert" }, appsError), Array.isArray(apps) && !apps.length && /* @__PURE__ */ import_react3.default.createElement("p", null, t("手机上没有第三方应用。", "No third-party apps on the phone.")), Array.isArray(apps) && apps.length > 0 && /* @__PURE__ */ import_react3.default.createElement("div", { style: { maxHeight: 240, overflowY: "auto", margin: "8px 0" } }, apps.map((pkg) => /* @__PURE__ */ import_react3.default.createElement("div", { className: "dsa-row", key: pkg, style: { padding: "3px 0" } }, /* @__PURE__ */ import_react3.default.createElement("span", { className: "dsa-mono", style: { minWidth: 0 } }, pkg), /* @__PURE__ */ import_react3.default.createElement("span", { className: "dsa-actions" }, /* @__PURE__ */ import_react3.default.createElement("button", { disabled: appBusy || !allowed, onClick: () => launchApp(pkg) }, t("启动", "Launch")), /* @__PURE__ */ import_react3.default.createElement("button", { disabled: appBusy || !allowed, onClick: () => stopApp(pkg) }, t("停止", "Stop")), /* @__PURE__ */ import_react3.default.createElement("button", { className: "dsa-danger", disabled: appBusy || !allowed, onClick: () => uninstallApp(pkg) }, t("卸载", "Uninstall")))))), apks.length > 0 ? /* @__PURE__ */ import_react3.default.createElement("div", { className: "dsa-fields" }, /* @__PURE__ */ import_react3.default.createElement("label", null, t("安装插件目录中的 APK", "Install an APK from the plugin folder"), /* @__PURE__ */ import_react3.default.createElement(
+  } }, /* @__PURE__ */ import_react3.default.createElement("summary", { style: { cursor: "pointer" } }, t("应用与文件", "Apps & files")), !allowed && /* @__PURE__ */ import_react3.default.createElement("p", null, t("当前授权范围不允许修改手机。", "The current grant does not allow changing the phone.")), /* @__PURE__ */ import_react3.default.createElement("div", { className: "dsa-actions", style: { marginTop: 8 } }, /* @__PURE__ */ import_react3.default.createElement("button", { disabled: appBusy || !canList, onClick: loadApps }, t("刷新列表", "Refresh list")), /* @__PURE__ */ import_react3.default.createElement("button", { disabled: appBusy || !canList || !apps?.length, onClick: loadVersions }, t("读取版本号", "Read versions"))), appsError && /* @__PURE__ */ import_react3.default.createElement("p", { className: "dsa-warn", role: "alert" }, appsError), Array.isArray(apps) && !apps.length && /* @__PURE__ */ import_react3.default.createElement("p", null, t("手机上没有第三方应用。", "No third-party apps on the phone.")), Array.isArray(apps) && apps.length > 0 && /* @__PURE__ */ import_react3.default.createElement("div", { style: { maxHeight: 240, overflowY: "auto", margin: "8px 0" } }, apps.map((pkg) => /* @__PURE__ */ import_react3.default.createElement("div", { className: "dsa-row", key: pkg, style: { padding: "3px 0" } }, /* @__PURE__ */ import_react3.default.createElement("span", { className: "dsa-app", style: { minWidth: 0 } }, /* @__PURE__ */ import_react3.default.createElement("i", { className: "dsa-app-icon", "aria-hidden": "true", style: { background: tint(pkg) } }, monogram(pkg)), /* @__PURE__ */ import_react3.default.createElement("span", { className: "dsa-mono dsa-app-name", title: pkg }, pkg), versions?.[pkg] && /* @__PURE__ */ import_react3.default.createElement("small", { className: "dsa-app-version" }, `v${versions[pkg]}`)), /* @__PURE__ */ import_react3.default.createElement("span", { className: "dsa-actions" }, /* @__PURE__ */ import_react3.default.createElement("button", { disabled: appBusy || !allowed, onClick: () => launchApp(pkg) }, t("启动", "Launch")), /* @__PURE__ */ import_react3.default.createElement("button", { disabled: appBusy || !allowed, onClick: () => stopApp(pkg) }, t("停止", "Stop")), /* @__PURE__ */ import_react3.default.createElement("button", { className: "dsa-danger", disabled: appBusy || !allowed, onClick: () => uninstallApp(pkg) }, t("卸载", "Uninstall")))))), apks.length > 0 ? /* @__PURE__ */ import_react3.default.createElement("div", { className: "dsa-fields" }, /* @__PURE__ */ import_react3.default.createElement("label", null, t("安装插件目录中的 APK", "Install an APK from the plugin folder"), /* @__PURE__ */ import_react3.default.createElement(
     "select",
     {
       value: apkName,
@@ -1181,7 +1465,7 @@ function Snapshots({ t, a, run, start }) {
     {
       className: "dsa-block",
       onToggle: (event) => {
-        if (event.currentTarget.open && allowed && cases === null) loadCases();
+        if (event.currentTarget.open && allowed) loadPerfHistory();
       }
     },
     /* @__PURE__ */ import_react3.default.createElement("summary", { style: { cursor: "pointer" } }, t("排查与报告", "Diagnose & report")),
@@ -1235,17 +1519,29 @@ function Snapshots({ t, a, run, start }) {
     perf && /* @__PURE__ */ import_react3.default.createElement("p", { className: "dsa-mono", role: "status" }, perf.pkg, ` · PSS ${perf.pssKb ? (perf.pssKb / 1024).toFixed(1) : "—"} MB`, ` · CPU ${perf.cpuPct == null ? "—" : `${perf.cpuPct}%`}`, perf.frames && ` · ${t("渲染", "Frames")} ${perf.frames.rendered} / ${t("卡顿", "Janky")} ${perf.frames.janky} / P95 ${perf.frames.p95 ?? "—"} ms`, perf.frameMs && ` · P50 ${perf.frameMs.p50 ?? "—"} / P90 ${perf.frameMs.p90 ?? "—"} / P99 ${perf.frameMs.p99 ?? "—"} ms`),
     startup && /* @__PURE__ */ import_react3.default.createElement("p", { className: "dsa-mono", role: "status" }, t("启动耗时", "Startup"), ` ${startup.totalMs} ms · `, t("等待", "Wait"), ` ${startup.waitMs ?? "—"} ms`),
     trend && /* @__PURE__ */ import_react3.default.createElement("p", { className: "dsa-mono", role: "status" }, t("内存趋势", "Memory trend"), ` ${trend.kb.map((kb) => kb == null ? "—" : `${(kb / 1024).toFixed(1)}`).join(" → ")} MB`),
+    memoryPoints.length > 1 && /* @__PURE__ */ import_react3.default.createElement(Trend, { label: `${t("内存 PSS", "PSS memory")} · ${chartPkg}`, points: memoryPoints, unit: "MB", format: (value) => value.toFixed(0) }),
+    cpuPoints.length > 1 && /* @__PURE__ */ import_react3.default.createElement(Trend, { label: `${t("CPU 占用", "CPU use")} · ${chartPkg}`, points: cpuPoints, unit: "%", format: (value) => value.toFixed(1) }),
     diagnoseError && /* @__PURE__ */ import_react3.default.createElement("p", { className: "dsa-warn", role: "alert" }, diagnoseError),
-    /* @__PURE__ */ import_react3.default.createElement("div", { className: "dsa-fields", style: { marginTop: 8 } }, /* @__PURE__ */ import_react3.default.createElement("label", null, t("回归用例", "Regression case"), /* @__PURE__ */ import_react3.default.createElement(
+    /* @__PURE__ */ import_react3.default.createElement("div", { className: "dsa-actions", style: { marginTop: 8 } }, /* @__PURE__ */ import_react3.default.createElement("button", { disabled: !allowed, onClick: saveReport }, t("生成诊断报告", "Build report")))
+  ), /* @__PURE__ */ import_react3.default.createElement(
+    "details",
+    {
+      className: "dsa-block",
+      onToggle: (event) => {
+        if (event.currentTarget.open && allowed && lib === null && !libBusy) loadLib();
+      }
+    },
+    /* @__PURE__ */ import_react3.default.createElement("summary", { style: { cursor: "pointer" } }, t("用例库与回放", "Case library & replay")),
+    !allowed && /* @__PURE__ */ import_react3.default.createElement("p", null, t("当前授权范围不允许运行或编辑用例。", "The current grant does not allow running or editing cases.")),
+    /* @__PURE__ */ import_react3.default.createElement("div", { className: "dsa-fields", style: { marginTop: 8 } }, /* @__PURE__ */ import_react3.default.createElement("label", null, t("要运行的用例", "Case to run"), /* @__PURE__ */ import_react3.default.createElement(
       "select",
       {
         value: caseWanted,
-        disabled: !allowed || caseBusy || !cases?.length,
+        disabled: !allowed || caseBusy || !lib?.length,
         onChange: (event) => setCaseWanted(event.target.value)
       },
-      (cases ?? []).map((name) => /* @__PURE__ */ import_react3.default.createElement("option", { key: name, value: name }, name))
-    )), /* @__PURE__ */ import_react3.default.createElement("button", { disabled: !allowed || caseBusy || !caseWanted, onClick: runCase }, caseBusy ? t("执行中…", "Running…") : t("运行用例", "Run case")), caseBusy && /* @__PURE__ */ import_react3.default.createElement("button", { className: "dsa-danger", onClick: cancelCase }, t("取消", "Cancel")), /* @__PURE__ */ import_react3.default.createElement("button", { disabled: !allowed || caseBusy, onClick: loadCases }, t("刷新用例", "Reload")), /* @__PURE__ */ import_react3.default.createElement("button", { disabled: !allowed || caseBusy, onClick: pullReport }, t("查看上次报告", "Last report"))),
-    cases === null && /* @__PURE__ */ import_react3.default.createElement("p", null, t("展开本区块会读一次用例清单。", "Opening this block loads the case list once.")),
+      (lib ?? []).map((name) => /* @__PURE__ */ import_react3.default.createElement("option", { key: name, value: name }, name))
+    )), /* @__PURE__ */ import_react3.default.createElement("button", { disabled: !allowed || caseBusy || !caseWanted, onClick: () => runCase() }, caseBusy ? t("执行中…", "Running…") : t("运行用例", "Run case")), caseBusy && /* @__PURE__ */ import_react3.default.createElement("button", { className: "dsa-danger", onClick: cancelCase }, t("取消", "Cancel")), /* @__PURE__ */ import_react3.default.createElement("button", { disabled: !allowed || caseBusy || libBusy, onClick: loadLib }, t("刷新清单", "Reload list")), /* @__PURE__ */ import_react3.default.createElement("button", { disabled: !allowed || caseBusy, onClick: pullReport }, t("查看上次报告", "Last report"))),
     caseInfo && /* @__PURE__ */ import_react3.default.createElement("p", { className: "dsa-record-result", role: "status" }, t(...CONCLUSION[caseInfo.report.conclusion] ?? ["用例结束", "Case finished"]), ` · ${caseInfo.report.passed}/${caseInfo.report.total} `, t("步", "steps"), caseInfo.report.failure ? ` · ${caseInfo.report.failure}` : "", " ", /* @__PURE__ */ import_react3.default.createElement("a", { href: `/api/android-studio/file?file=${encodeURIComponent(caseInfo.file.name)}&key=${encodeURIComponent(key)}`, download: caseInfo.file.name }, t("下载报告", "Download report")), (caseInfo.report.evidence ?? []).map((item) => /* @__PURE__ */ import_react3.default.createElement("span", { key: item.file }, " · ", /* @__PURE__ */ import_react3.default.createElement(
       "a",
       {
@@ -1255,7 +1551,77 @@ function Snapshots({ t, a, run, start }) {
       item.file
     )))),
     caseError && /* @__PURE__ */ import_react3.default.createElement("p", { className: "dsa-warn", role: "alert" }, caseError),
-    /* @__PURE__ */ import_react3.default.createElement("div", { className: "dsa-actions", style: { marginTop: 8 } }, /* @__PURE__ */ import_react3.default.createElement("button", { disabled: !allowed, onClick: saveReport }, t("生成诊断报告", "Build report")))
+    lib && !lib.length && /* @__PURE__ */ import_react3.default.createElement("p", null, t("cases/ 目录里还没有用例，下面可以直接新建一份。", "No case in cases/ yet. Create one below.")),
+    /* @__PURE__ */ import_react3.default.createElement("h4", { style: { margin: "12px 0 0" } }, t("编辑用例", "Edit case")),
+    draft ? /* @__PURE__ */ import_react3.default.createElement(import_react3.default.Fragment, null, /* @__PURE__ */ import_react3.default.createElement("div", { className: "dsa-fields" }, /* @__PURE__ */ import_react3.default.createElement("label", null, t("文件名（cases/ 下）", "File name (in cases/)"), /* @__PURE__ */ import_react3.default.createElement(
+      "input",
+      {
+        value: draft.file,
+        maxLength: 60,
+        autoComplete: "off",
+        spellCheck: "false",
+        disabled: !allowed || libBusy,
+        onChange: (event) => setDraft({ ...draft, file: event.target.value })
+      }
+    )), /* @__PURE__ */ import_react3.default.createElement("label", null, t("用例名", "Case name"), /* @__PURE__ */ import_react3.default.createElement(
+      "input",
+      {
+        value: draft.name,
+        maxLength: 60,
+        autoComplete: "off",
+        spellCheck: "false",
+        disabled: !allowed || libBusy,
+        onChange: (event) => setDraft({ ...draft, name: event.target.value })
+      }
+    ))), /* @__PURE__ */ import_react3.default.createElement("ol", { className: "dsa-case-steps" }, draft.steps.map((step, index) => /* @__PURE__ */ import_react3.default.createElement("li", { className: "dsa-case-step", key: index }, /* @__PURE__ */ import_react3.default.createElement(
+      "select",
+      {
+        value: step.do,
+        disabled: !allowed || libBusy,
+        "aria-label": t("动作", "Action"),
+        onChange: (event) => changeVerb(index, event.target.value)
+      },
+      VERBS.map(([verb, zh, en]) => /* @__PURE__ */ import_react3.default.createElement("option", { key: verb, value: verb }, t(zh, en)))
+    ), STEP_FIELDS[step.do].map((field) => /* @__PURE__ */ import_react3.default.createElement("label", { className: "dsa-case-field", key: field }, /* @__PURE__ */ import_react3.default.createElement("span", null, t(...FIELD_LABELS[field])), step.do === "key" && field === "name" ? /* @__PURE__ */ import_react3.default.createElement(
+      "select",
+      {
+        value: step.name,
+        disabled: !allowed || libBusy,
+        onChange: (event) => editStep(index, { name: event.target.value })
+      },
+      STEP_KEYS.map((key2) => /* @__PURE__ */ import_react3.default.createElement("option", { key: key2, value: key2 }, key2))
+    ) : /* @__PURE__ */ import_react3.default.createElement(
+      "input",
+      {
+        value: step[field],
+        inputMode: NUMBERS.has(field) ? "numeric" : "text",
+        autoComplete: "off",
+        spellCheck: "false",
+        disabled: !allowed || libBusy,
+        onChange: (event) => editStep(index, {
+          [field]: NUMBERS.has(field) ? Number(event.target.value.replace(/[^\d]/g, "")) : event.target.value
+        })
+      }
+    ))), /* @__PURE__ */ import_react3.default.createElement(
+      "button",
+      {
+        className: "dsa-danger",
+        disabled: !allowed || libBusy || draft.steps.length === 1,
+        "aria-label": t("删除这一步", "Remove this step"),
+        onClick: () => removeStep(index)
+      },
+      "×"
+    )))), /* @__PURE__ */ import_react3.default.createElement("div", { className: "dsa-actions", style: { marginTop: 8 } }, /* @__PURE__ */ import_react3.default.createElement("button", { disabled: !allowed || libBusy || draft.steps.length >= 40, onClick: addStep }, t("添加一步", "Add step")), /* @__PURE__ */ import_react3.default.createElement("button", { className: "dsa-primary", disabled: !allowed || libBusy, onClick: saveCase }, libBusy ? t("保存中…", "Saving…") : t("保存用例", "Save case")), /* @__PURE__ */ import_react3.default.createElement("button", { className: "dsa-danger", disabled: !allowed || libBusy, onClick: deleteCase }, t("删除用例", "Delete case"))), /* @__PURE__ */ import_react3.default.createElement("p", { className: "dsa-record-hint" }, t(
+      "保存前服务端会再校验一遍：1–40 步，坐标 0–20000，文字最长 200 字。",
+      "The bridge re-validates before writing: 1–40 steps, coordinates 0–20000, text up to 200 characters."
+    ))) : /* @__PURE__ */ import_react3.default.createElement("p", null, t(
+      "展开本区块会读一次 case 清单，选中的用例可以直接改。",
+      "Opening this block loads the case list and opens the selected case."
+    )),
+    libError && /* @__PURE__ */ import_react3.default.createElement("p", { className: "dsa-warn", role: "alert" }, libError),
+    /* @__PURE__ */ import_react3.default.createElement("h4", { style: { margin: "12px 0 0" } }, t("运行历史 · 回放", "Run history · replay")),
+    !history.length && /* @__PURE__ */ import_react3.default.createElement("p", null, t("本次会话还没有跑过用例。", "No case has run in this session yet.")),
+    history.map((row) => /* @__PURE__ */ import_react3.default.createElement("div", { className: "dsa-row", key: `${row.at}-${row.report?.name ?? row.file}`, style: { padding: "3px 0" } }, /* @__PURE__ */ import_react3.default.createElement("span", { className: "dsa-mono", style: { minWidth: 0, overflowWrap: "anywhere" } }, `${new Date(row.at).toLocaleTimeString()} · ${row.file} · `, t(...CONCLUSION[row.conclusion] ?? ["用例结束", "Case finished"]), ` ${row.passed}/${row.total}`), /* @__PURE__ */ import_react3.default.createElement("span", { className: "dsa-actions" }, row.report?.name && /* @__PURE__ */ import_react3.default.createElement("a", { href: `/api/android-studio/file?file=${encodeURIComponent(row.report.name)}&key=${encodeURIComponent(key)}`, download: row.report.name }, t("报告", "Report")), /* @__PURE__ */ import_react3.default.createElement("button", { disabled: !allowed || caseBusy, onClick: () => replayCase(row.file) }, t("回放", "Replay")))))
   ));
 }
 
@@ -1342,7 +1708,7 @@ function useStudio() {
       if (!s.mounted || s.writing !== writing) return;
       s.version++;
       const { ticket, ...snapshot } = value;
-      setData(snapshot);
+      if (snapshot?.devices) setData(snapshot);
       setOffline("");
       return value;
     } catch (e) {
@@ -1357,9 +1723,29 @@ function useStudio() {
       }
     }
   }
-  run.video = (params, signal, stream = crypto.randomUUID()) => {
-    signal.addEventListener("abort", () => post(view, "endVideo", { ...params, stream }).catch(() => {
-    }), { once: true });
+  async function poll(op, params = {}) {
+    const s = state.current;
+    if (!s.mounted) return { skipped: true };
+    if (s.writing) return { skipped: true };
+    const version = s.version;
+    try {
+      const value = await post(view, op, params, AbortSignal.timeout(15e3));
+      if (!s.mounted || version !== s.version || s.writing) return { skipped: true };
+      s.version++;
+      const { ticket, ...snapshot } = value;
+      if (snapshot?.devices) setData(snapshot);
+      setOffline("");
+      return value;
+    } catch (e) {
+      return { error: s.mounted ? e.message : "" };
+    }
+  }
+  run.video = (params, signal, stream = crypto.randomUUID(), why = () => "") => {
+    signal.addEventListener("abort", () => {
+      const reason = why();
+      post(view, "endVideo", reason ? { ...params, stream, reason } : { ...params, stream }).catch(() => {
+      });
+    }, { once: true });
     return fetch("/api/android-studio", {
       method: "POST",
       mode: "same-origin",
@@ -1375,11 +1761,11 @@ function useStudio() {
     post(view, "cancel", {}).catch(() => {
     });
   }
-  return { data, run, refresh, cancel, pending, offline, error, clear: () => setError("") };
+  return { data, run, poll, refresh, cancel, pending, offline, error, clear: () => setError("") };
 }
 
 // ui/studio.css
-var studio_default = ".dsa {\n  --line: var(--dsw-alias-border-l1);\n  --edge: var(--dsw-alias-border-l2);\n  --paper: var(--dsw-alias-bg-base);\n  --panel: var(--dsw-alias-bg-layer-1);\n  --sub: var(--dsw-alias-bg-layer-2);\n  --ink: var(--dsw-alias-label-primary);\n  --muted: var(--dsw-alias-label-secondary);\n  --accent: var(--dsw-alias-brand-primary);\n  --good: var(--dsw-alias-state-success-primary);\n  --error: var(--dsw-alias-state-error-primary);\n  --tint: color-mix(in srgb, var(--accent) 9%, var(--panel));\n  --danger: color-mix(in srgb, var(--error) 10%, var(--panel));\n  color: var(--ink); background: var(--paper); font: inherit; font-size: 14px; line-height: 1.55;\n  width: 100%; height: 100%; display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0;\n  container: dsa / inline-size; overflow-wrap: anywhere;\n}\n.dsa *, .dsa *::before, .dsa *::after { box-sizing: border-box; }\n.dsa svg { flex: none; }\n.dsa h1, .dsa h2, .dsa h3, .dsa p, .dsa ol, .dsa dl, .dsa dd { margin: 0; }\n.dsa h1, .dsa h2, .dsa h3 { font-weight: 600; line-height: 1.4; display: flex; align-items: center; gap: 9px; }\n.dsa h1 { font-size: 17px; }\n.dsa h2 { font-size: 16px; }\n.dsa h3 { font-size: 14px; }\n.dsa h1 > svg { color: var(--accent); }\n.dsa small, .dsa footer, .dsa-label, .dsa-env { color: var(--muted); font-size: 12px; font-weight: 400; }\n.dsa h1 small, .dsa h2 small { background: var(--sub); padding: 2px 7px; border-radius: 6px; }\n.dsa p, .dsa ol { color: var(--muted); font-size: 13px; line-height: 1.7; }\n.dsa p { margin: 7px 0; }\n.dsa ol { padding-inline-start: 20px; margin: 12px 0 18px; }\n.dsa li + li { margin-top: 5px; }\n.dsa .dsa-error { color: color-mix(in srgb, var(--error) 76%, var(--ink)); }\n.dsa .dsa-good { color: color-mix(in srgb, var(--good) 68%, var(--ink)); }\n.dsa button, .dsa input {\n  font: inherit; font-size: 13px; color: var(--ink); background: var(--panel); border: 1px solid var(--edge);\n  border-radius: 8px; min-height: 34px; padding: 6px 12px; line-height: 1.4;\n}\n.dsa button { display: inline-flex; justify-content: center; align-items: center; gap: 6px; cursor: pointer; font-weight: 500; }\n.dsa button:disabled, .dsa input:disabled { opacity: .58; cursor: default; }\n.dsa button:not(:disabled):hover { background: var(--sub); }\n.dsa button:focus-visible, .dsa summary:focus-visible, .dsa input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }\n.dsa .dsa-primary { background: var(--ink); color: var(--paper); border-color: var(--ink); }\n.dsa .dsa-primary:not(:disabled):hover { background: color-mix(in srgb, var(--ink) 84%, var(--paper)); }\n.dsa .dsa-danger { color: color-mix(in srgb, var(--error) 76%, var(--ink)); background: var(--danger); border-color: color-mix(in srgb, var(--error) 52%, var(--line)); font-weight: 600; }\n.dsa .dsa-danger:not(:disabled):hover { background: color-mix(in srgb, var(--error) 20%, var(--panel)); }\n.dsa input { width: 100%; min-width: 0; display: block; margin-top: 6px; background: var(--paper); font-variant-numeric: tabular-nums; }\n.dsa input::placeholder { color: var(--muted); opacity: .72; }\n.dsa progress { display: block; width: 100%; height: 4px; accent-color: var(--accent); margin: 12px 0; }\n.dsa-wrap { width: min(1080px, 100%); margin-inline: auto; padding-inline: clamp(14px, 3.5cqw, 40px); }\n.dsa > header { border-bottom: 1px solid var(--line); background: var(--panel); }\n.dsa > header .dsa-row { min-height: 60px; padding-block: 12px; }\n.dsa-row, .dsa-actions, .dsa-label, .dsa-switch, .dsa-pills, .dsa-pills span { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }\n.dsa-row { justify-content: space-between; }\n.dsa-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }\n.dsa-env { margin: 18px 0; }\n.dsa-env summary { cursor: pointer; padding-block: 4px; }\n.dsa-pills { display: inline-flex; margin-inline-start: 16px; gap: 16px; }\n.dsa-pills i { width: 7px; height: 7px; border-radius: 50%; background: var(--good); }\n.dsa-pills i.dsa-red { background: var(--error); }\n.dsa-grid { display: grid; grid-template-columns: minmax(206px, 26%) minmax(0, 1fr); align-items: start; gap: 16px; }\n.dsa-side, .dsa-content { border: 1px solid var(--line); border-radius: 14px; background: var(--panel); min-width: 0; }\n.dsa-side { padding: 14px; }\n.dsa-side h2 { font-size: 14px; }\n.dsa-side > .dsa-row button, .dsa-saved button { padding: 4px 8px; min-height: 28px; font-size: 12px; }\n.dsa-empty { text-align: center; color: var(--muted); padding: 28px 8px 12px; }\n.dsa-empty p { font-size: 12px; }\n.dsa .dsa-device, .dsa .dsa-add { width: 100%; margin-top: 10px; }\n.dsa .dsa-device { padding: 11px; gap: 10px; justify-content: start; text-align: start; border-color: var(--line); }\n.dsa .dsa-device[aria-pressed=true] { background: var(--tint); border-color: var(--accent); opacity: 1; }\n.dsa .dsa-device small { display: block; margin-top: 4px; font-size: 11px; }\n.dsa-saved { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 14px; font-size: 12px; }\n.dsa-saved .dsa-row { margin-top: 10px; }\n.dsa-content { padding: clamp(16px, 3cqw, 28px); }\n.dsa-steps { display: flex; align-items: center; padding-bottom: 18px; margin-bottom: 21px; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--muted); }\n.dsa-steps span { display: flex; align-items: center; gap: 7px; }\n.dsa-steps span:not(:last-child) { flex: 1; }\n.dsa-steps span:not(:last-child)::after { content: ''; flex: 1; height: 1px; margin-inline: 6px 14px; background: var(--edge); }\n.dsa-steps b, .dsa h3 > span { display: inline-flex; align-items: center; justify-content: center; font-size: 11px; min-width: 21px; height: 21px; border-radius: 50%; background: var(--sub); color: var(--muted); }\n.dsa-steps [aria-current] { font-weight: 600; color: var(--ink); }\n.dsa-steps [aria-current] b { background: var(--ink); color: var(--paper); }\n.dsa-steps [data-done=true] b { color: var(--good); }\n.dsa-switch { background: var(--sub); padding: 3px; border-radius: 9px; gap: 2px; }\n.dsa-switch button { background: inherit; border: 1px solid var(--sub); min-height: 28px; padding: 4px 10px; font-size: 12px; color: var(--muted); }\n.dsa-switch button[aria-pressed=true] { background: var(--panel); border-color: var(--line); color: var(--ink); }\n.dsa-block { margin-block: 22px 4px; }\n.dsa-block + .dsa-block, .dsa-block + button { margin-top: 22px; }\n.dsa-block + .dsa-block { padding-top: 22px; border-top: 1px solid var(--line); }\n.dsa-fields { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; margin-top: 14px; }\n.dsa-fields label { flex: 1 1 180px; min-width: 0; font-size: 12px; font-weight: 500; }\n.dsa-fields label.dsa-digits { flex: 0 1 112px; }\n.dsa-digits input { letter-spacing: .14em; }\n.dsa input[type=radio], .dsa input[type=checkbox] { width: auto; min-height: 0; display: inline-block; margin: 0; padding: 0; flex: none; accent-color: var(--accent); }\n.dsa-scopes { display: flex; gap: 10px; flex-wrap: wrap; flex: 1 1 100%; margin-top: 10px; }\n.dsa-scopes label { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; gap: 5px; padding: 10px 12px; margin: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); cursor: pointer; }\n.dsa-scopes label.dsa-scope-on { border-color: var(--accent); background: var(--tint); }\n.dsa-scopes label:has(input:disabled) { opacity: .58; cursor: default; }\n.dsa-scopes label > .dsa-radio-line { display: flex; align-items: center; gap: 7px; }\n.dsa-scopes strong { font-size: 13px; font-weight: 600; }\n.dsa-scopes small { color: var(--muted); font-weight: 400; line-height: 1.55; }\n.dsa-code { font: 600 clamp(24px, 5cqw, 36px)/1.4 ui-monospace, monospace; padding: 18px; margin-block: 14px; text-align: center; background: var(--tint); letter-spacing: .12em; border-radius: 10px; }\n.dsa-mono, .dsa-clock, .dsa-dialog dd { font-family: ui-monospace, monospace; }\n.dsa-clock { font-variant-numeric: tabular-nums; font-size: 17px; }\n.dsa-banner, .dsa-result { display: flex; align-items: center; justify-content: space-between; margin: 14px 0; font-size: 13px; background: var(--sub); border-radius: 9px; padding: 12px 14px; gap: 10px; }\n.dsa-banner.dsa-error { background: var(--danger); }\n.dsa-banner button { padding: 4px; min-height: 26px; flex-shrink: 0; }\n.dsa-result { justify-content: start; background: color-mix(in srgb, var(--good) 8%, var(--panel)); }\n.dsa-result > svg { color: var(--good); }\n.dsa-result p { margin: 2px 0 0; }\n.dsa-progress { color: var(--muted); font-size: 13px; }\n.dsa-screen { margin: 14px 0 10px; border: 1px solid var(--edge); border-radius: 12px; overflow: hidden; background: #000; max-height: 60vh; }\n.dsa-screen img { display: block; width: 100%; height: 100%; object-fit: contain; }\n.dsa-screen.dsa-interactive img { touch-action: none; cursor: crosshair; }\n.dsa-preview:fullscreen { background: var(--paper); color: var(--ink); padding: 16px; overflow: auto; display: flex; flex-direction: column; gap: 8px; }\n.dsa-preview:fullscreen > .dsa-row { position: sticky; top: 0; background: var(--paper); z-index: 1; flex-wrap: wrap; }\n.dsa-preview:fullscreen .dsa-screen { flex: 1 1 0; min-height: 180px; max-height: none; width: 100%; }\n.dsa-warn { color: var(--danger); font-size: 12px; margin: 8px 0 0; }\n/* 录屏导出：提示行、结果行与下载链接（沿用深色主题变量）。 */\n.dsa-record-hint { color: var(--muted); font-size: 12px; margin: 6px 0 0; }\n.dsa-record-result { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0 0; font-size: 13px; color: color-mix(in srgb, var(--good) 68%, var(--ink)); overflow-wrap: anywhere; }\n.dsa-record-result a { color: var(--accent); font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }\n.dsa-record-result a:hover { color: color-mix(in srgb, var(--accent) 80%, var(--ink)); }\n.dsa-record-result a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }\n.dsa footer { display: flex; align-items: flex-start; gap: 8px; margin: 18px 0 28px; }\n.dsa-dialog { border: 1px solid var(--edge); border-radius: 15px; background: var(--dsw-alias-bg-overlay); color: var(--ink); padding: 24px; width: min(460px, 92vw); max-height: 90vh; margin: auto; }\n.dsa-dialog::backdrop { background: color-mix(in srgb, var(--muted) 36%, transparent); }\n.dsa-dialog dl { padding: 14px; margin: 12px 0; background: var(--sub); border-radius: 9px; font-size: 12px; }\n.dsa-dialog dt { color: var(--muted); }\n.dsa-dialog dd { overflow-wrap: anywhere; margin-block: 2px 7px; }\n.dsa-dialog .dsa-actions { margin-top: 18px; justify-content: end; }\n@container dsa (max-width: 700px) {\n  .dsa-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }\n  .dsa-empty { display: flex; align-items: center; gap: 10px; text-align: start; padding: 6px 0 0; }\n  .dsa-empty svg { display: none; }\n  .dsa-env { margin: 10px 0; }\n  .dsa-side { padding: 12px 16px; }\n  .dsa-steps { gap: 6px; justify-content: space-between; margin-bottom: 16px; padding-bottom: 14px; }\n  .dsa-steps span:not(:last-child)::after, .dsa-label { display: none; }\n  .dsa-steps span:not(:last-child) { flex: initial; }\n  .dsa-steps span { gap: 4px; font-size: 11px; }\n  .dsa-pills { display: flex; margin: 5px 0 0; gap: 10px; }\n}\n";
+var studio_default = ".dsa {\n  --line: var(--dsw-alias-border-l1);\n  --edge: var(--dsw-alias-border-l2);\n  --paper: var(--dsw-alias-bg-base);\n  --panel: var(--dsw-alias-bg-layer-1);\n  --sub: var(--dsw-alias-bg-layer-2);\n  --ink: var(--dsw-alias-label-primary);\n  --muted: var(--dsw-alias-label-secondary);\n  --accent: var(--dsw-alias-brand-primary);\n  --good: var(--dsw-alias-state-success-primary);\n  --error: var(--dsw-alias-state-error-primary);\n  --tint: color-mix(in srgb, var(--accent) 9%, var(--panel));\n  --danger: color-mix(in srgb, var(--error) 10%, var(--panel));\n  color: var(--ink); background: var(--paper); font: inherit; font-size: 14px; line-height: 1.55;\n  width: 100%; height: 100%; display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0;\n  container: dsa / inline-size; overflow-wrap: anywhere;\n}\n.dsa *, .dsa *::before, .dsa *::after { box-sizing: border-box; }\n.dsa svg { flex: none; }\n.dsa h1, .dsa h2, .dsa h3, .dsa p, .dsa ol, .dsa dl, .dsa dd { margin: 0; }\n.dsa h1, .dsa h2, .dsa h3 { font-weight: 600; line-height: 1.4; display: flex; align-items: center; gap: 9px; }\n.dsa h1 { font-size: 17px; }\n.dsa h2 { font-size: 16px; }\n.dsa h3 { font-size: 14px; }\n.dsa h1 > svg { color: var(--accent); }\n.dsa small, .dsa footer, .dsa-label, .dsa-env { color: var(--muted); font-size: 12px; font-weight: 400; }\n.dsa h1 small, .dsa h2 small { background: var(--sub); padding: 2px 7px; border-radius: 6px; }\n.dsa p, .dsa ol { color: var(--muted); font-size: 13px; line-height: 1.7; }\n.dsa p { margin: 7px 0; }\n.dsa ol { padding-inline-start: 20px; margin: 12px 0 18px; }\n.dsa li + li { margin-top: 5px; }\n.dsa .dsa-error { color: color-mix(in srgb, var(--error) 76%, var(--ink)); }\n.dsa .dsa-good { color: color-mix(in srgb, var(--good) 68%, var(--ink)); }\n.dsa button, .dsa input {\n  font: inherit; font-size: 13px; color: var(--ink); background: var(--panel); border: 1px solid var(--edge);\n  border-radius: 8px; min-height: 34px; padding: 6px 12px; line-height: 1.4;\n}\n.dsa button { display: inline-flex; justify-content: center; align-items: center; gap: 6px; cursor: pointer; font-weight: 500; }\n.dsa button:disabled, .dsa input:disabled { opacity: .58; cursor: default; }\n.dsa button:not(:disabled):hover { background: var(--sub); }\n.dsa button:focus-visible, .dsa summary:focus-visible, .dsa input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }\n.dsa .dsa-primary { background: var(--ink); color: var(--paper); border-color: var(--ink); }\n.dsa .dsa-primary:not(:disabled):hover { background: color-mix(in srgb, var(--ink) 84%, var(--paper)); }\n.dsa .dsa-danger { color: color-mix(in srgb, var(--error) 76%, var(--ink)); background: var(--danger); border-color: color-mix(in srgb, var(--error) 52%, var(--line)); font-weight: 600; }\n.dsa .dsa-danger:not(:disabled):hover { background: color-mix(in srgb, var(--error) 20%, var(--panel)); }\n.dsa input { width: 100%; min-width: 0; display: block; margin-top: 6px; background: var(--paper); font-variant-numeric: tabular-nums; }\n.dsa input::placeholder { color: var(--muted); opacity: .72; }\n.dsa progress { display: block; width: 100%; height: 4px; accent-color: var(--accent); margin: 12px 0; }\n.dsa-wrap { width: min(1080px, 100%); margin-inline: auto; padding-inline: clamp(14px, 3.5cqw, 40px); }\n.dsa > header { border-bottom: 1px solid var(--line); background: var(--panel); }\n.dsa > header .dsa-row { min-height: 60px; padding-block: 12px; }\n.dsa-row, .dsa-actions, .dsa-label, .dsa-switch, .dsa-pills, .dsa-pills span { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }\n.dsa-row { justify-content: space-between; }\n.dsa-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }\n.dsa-env { margin: 18px 0; }\n.dsa-env summary { cursor: pointer; padding-block: 4px; }\n.dsa-pills { display: inline-flex; margin-inline-start: 16px; gap: 16px; }\n.dsa-pills i { width: 7px; height: 7px; border-radius: 50%; background: var(--good); }\n.dsa-pills i.dsa-red { background: var(--error); }\n.dsa-grid { display: grid; grid-template-columns: minmax(206px, 26%) minmax(0, 1fr); align-items: start; gap: 16px; }\n.dsa-side, .dsa-content { border: 1px solid var(--line); border-radius: 14px; background: var(--panel); min-width: 0; }\n.dsa-side { padding: 14px; }\n.dsa-side h2 { font-size: 14px; }\n.dsa-side > .dsa-row button, .dsa-saved button { padding: 4px 8px; min-height: 28px; font-size: 12px; }\n.dsa-empty { text-align: center; color: var(--muted); padding: 28px 8px 12px; }\n.dsa-empty p { font-size: 12px; }\n.dsa .dsa-device, .dsa .dsa-add { width: 100%; margin-top: 10px; }\n.dsa .dsa-device { padding: 11px; gap: 10px; justify-content: start; text-align: start; border-color: var(--line); }\n.dsa .dsa-device[aria-pressed=true] { background: var(--tint); border-color: var(--accent); opacity: 1; }\n.dsa .dsa-device small { display: block; margin-top: 4px; font-size: 11px; }\n.dsa-saved { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 14px; font-size: 12px; }\n.dsa-saved .dsa-row { margin-top: 10px; }\n.dsa-content { padding: clamp(16px, 3cqw, 28px); }\n.dsa-steps { display: flex; align-items: center; padding-bottom: 18px; margin-bottom: 21px; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--muted); }\n.dsa-steps span { display: flex; align-items: center; gap: 7px; }\n.dsa-steps span:not(:last-child) { flex: 1; }\n.dsa-steps span:not(:last-child)::after { content: ''; flex: 1; height: 1px; margin-inline: 6px 14px; background: var(--edge); }\n.dsa-steps b, .dsa h3 > span { display: inline-flex; align-items: center; justify-content: center; font-size: 11px; min-width: 21px; height: 21px; border-radius: 50%; background: var(--sub); color: var(--muted); }\n.dsa-steps [aria-current] { font-weight: 600; color: var(--ink); }\n.dsa-steps [aria-current] b { background: var(--ink); color: var(--paper); }\n.dsa-steps [data-done=true] b { color: var(--good); }\n.dsa-switch { background: var(--sub); padding: 3px; border-radius: 9px; gap: 2px; }\n.dsa-switch button { background: inherit; border: 1px solid var(--sub); min-height: 28px; padding: 4px 10px; font-size: 12px; color: var(--muted); }\n.dsa-switch button[aria-pressed=true] { background: var(--panel); border-color: var(--line); color: var(--ink); }\n.dsa-block { margin-block: 22px 4px; }\n.dsa-block + .dsa-block, .dsa-block + button { margin-top: 22px; }\n.dsa-block + .dsa-block { padding-top: 22px; border-top: 1px solid var(--line); }\n.dsa-fields { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; margin-top: 14px; }\n.dsa-fields label { flex: 1 1 180px; min-width: 0; font-size: 12px; font-weight: 500; }\n.dsa-fields label.dsa-digits { flex: 0 1 112px; }\n.dsa-digits input { letter-spacing: .14em; }\n.dsa input[type=radio], .dsa input[type=checkbox] { width: auto; min-height: 0; display: inline-block; margin: 0; padding: 0; flex: none; accent-color: var(--accent); }\n.dsa-scopes { display: flex; gap: 10px; flex-wrap: wrap; flex: 1 1 100%; margin-top: 10px; }\n.dsa-scopes label { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; gap: 5px; padding: 10px 12px; margin: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); cursor: pointer; }\n.dsa-scopes label.dsa-scope-on { border-color: var(--accent); background: var(--tint); }\n.dsa-scopes label:has(input:disabled) { opacity: .58; cursor: default; }\n.dsa-scopes label > .dsa-radio-line { display: flex; align-items: center; gap: 7px; }\n.dsa-scopes strong { font-size: 13px; font-weight: 600; }\n.dsa-scopes small { color: var(--muted); font-weight: 400; line-height: 1.55; }\n.dsa-code { font: 600 clamp(24px, 5cqw, 36px)/1.4 ui-monospace, monospace; padding: 18px; margin-block: 14px; text-align: center; background: var(--tint); letter-spacing: .12em; border-radius: 10px; }\n.dsa-mono, .dsa-clock, .dsa-dialog dd { font-family: ui-monospace, monospace; }\n.dsa-clock { font-variant-numeric: tabular-nums; font-size: 17px; }\n.dsa-banner, .dsa-result { display: flex; align-items: center; justify-content: space-between; margin: 14px 0; font-size: 13px; background: var(--sub); border-radius: 9px; padding: 12px 14px; gap: 10px; }\n.dsa-banner.dsa-error { background: var(--danger); }\n.dsa-banner button { padding: 4px; min-height: 26px; flex-shrink: 0; }\n.dsa-result { justify-content: start; background: color-mix(in srgb, var(--good) 8%, var(--panel)); }\n.dsa-result > svg { color: var(--good); }\n.dsa-result p { margin: 2px 0 0; }\n.dsa-progress { color: var(--muted); font-size: 13px; }\n.dsa-screen { margin: 14px 0 10px; border: 1px solid var(--edge); border-radius: 12px; overflow: hidden; background: #000; max-height: 60vh; }\n.dsa-screen img { display: block; width: 100%; height: 100%; object-fit: contain; }\n.dsa-screen.dsa-interactive img { touch-action: none; cursor: crosshair; }\n.dsa-preview:fullscreen { background: var(--paper); color: var(--ink); padding: 16px; overflow: auto; display: flex; flex-direction: column; gap: 8px; }\n.dsa-preview:fullscreen > .dsa-row { position: sticky; top: 0; background: var(--paper); z-index: 1; flex-wrap: wrap; }\n.dsa-preview:fullscreen .dsa-screen { flex: 1 1 0; min-height: 180px; max-height: none; width: 100%; }\n.dsa-warn { color: var(--danger); font-size: 12px; margin: 8px 0 0; }\n/* 录屏导出：提示行、结果行与下载链接（沿用深色主题变量）。 */\n.dsa-record-hint { color: var(--muted); font-size: 12px; margin: 6px 0 0; }\n.dsa-record-result { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0 0; font-size: 13px; color: color-mix(in srgb, var(--good) 68%, var(--ink)); overflow-wrap: anywhere; }\n.dsa-record-result a { color: var(--accent); font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }\n.dsa-record-result a:hover { color: color-mix(in srgb, var(--accent) 80%, var(--ink)); }\n.dsa-record-result a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }\n/* V0.6 应用标识块：系统不提供跨进程图标导出，用包名散列出的色块代替，\n   同一应用每次都是同一块颜色，不额外走图片通道。 */\n.dsa-app { display: flex; align-items: center; gap: 8px; min-width: 0; }\n.dsa-app-icon { display: inline-grid; place-items: center; flex: 0 0 22px; width: 22px; height: 22px; border-radius: 6px; color: #fff; font: 600 10px/1 ui-sans-serif, system-ui, sans-serif; letter-spacing: 0.02em; text-transform: uppercase; }\n.dsa-app-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.dsa-app-version { flex: none; color: var(--muted); font-size: 11px; }\n/* V0.6 性能曲线：一条折线加首末值，容器宽度自适应。 */\n.dsa-chart { margin: 12px 0 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--sub); color: var(--accent); }\n.dsa-chart figcaption { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; color: var(--muted); font-size: 12px; margin-bottom: 6px; }\n.dsa-chart figcaption strong { color: var(--ink); font-weight: 600; }\n.dsa-chart svg { display: block; width: 100%; height: 72px; overflow: visible; }\n.dsa-chart circle { fill: currentColor; }\n.dsa-chart p { margin: 6px 0 0; font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }\n/* V0.6 用例库编辑器：一步一行，窄屏自动折行。 */\n.dsa-case-steps { list-style: none; margin: 10px 0 0; padding: 0; }\n.dsa-case-step { display: flex; align-items: end; gap: 8px; flex-wrap: wrap; padding: 8px 0; border-top: 1px dashed var(--line); }\n.dsa-case-step > select { flex: 0 1 132px; }\n.dsa-case-field { display: flex; flex-direction: column; gap: 2px; flex: 0 1 96px; min-width: 72px; }\n.dsa-case-field > span { font-size: 11px; color: var(--muted); }\n.dsa-case-step > button { flex: none; }\n.dsa footer { display: flex; align-items: flex-start; gap: 8px; margin: 18px 0 28px; }\n.dsa-dialog { border: 1px solid var(--edge); border-radius: 15px; background: var(--dsw-alias-bg-overlay); color: var(--ink); padding: 24px; width: min(460px, 92vw); max-height: 90vh; margin: auto; }\n.dsa-dialog::backdrop { background: color-mix(in srgb, var(--muted) 36%, transparent); }\n.dsa-dialog dl { padding: 14px; margin: 12px 0; background: var(--sub); border-radius: 9px; font-size: 12px; }\n.dsa-dialog dt { color: var(--muted); }\n.dsa-dialog dd { overflow-wrap: anywhere; margin-block: 2px 7px; }\n.dsa-dialog .dsa-actions { margin-top: 18px; justify-content: end; }\n@container dsa (max-width: 700px) {\n  .dsa-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }\n  .dsa-empty { display: flex; align-items: center; gap: 10px; text-align: start; padding: 6px 0 0; }\n  .dsa-empty svg { display: none; }\n  .dsa-env { margin: 10px 0; }\n  .dsa-side { padding: 12px 16px; }\n  .dsa-steps { gap: 6px; justify-content: space-between; margin-bottom: 16px; padding-bottom: 14px; }\n  .dsa-steps span:not(:last-child)::after, .dsa-label { display: none; }\n  .dsa-steps span:not(:last-child) { flex: initial; }\n  .dsa-steps span { gap: 4px; font-size: 11px; }\n  .dsa-pills { display: flex; margin: 5px 0 0; gap: 10px; }\n}\n";
 
 // ui/main.jsx
 var h = import_react5.default.createElement;
@@ -1459,7 +1845,7 @@ function Helper({ t, row, apk, busy, run, confirm }) {
     if (value?.ticket) confirm({ type: "install", ticket: value.ticket, row, apk: value.apk });
   } }, t("查看安装详情", "Review installation")))), verified && h("div", { className: "dsa-block" }, h("h3", null, t("在手机上开启本次会话", "Start a session on the phone")), h("p", null, t("打开「DSH 真机助手」，允许会话通知，点「开启本次会话」。然后回到这里选择授权范围并向手机申请。", "Open DSH 真机助手, allow notifications and tap 开启本次会话. Then come back here, choose an authorization scope and request it from the phone.")), h("button", { disabled: busy, className: "dsa-primary", onClick: () => run("open", { key }) }, t("连接助手", "Connect assistant"), h(Icon, { name: "arrow" }))));
 }
-function SessionPanel({ t, a, apks, row, run, busy, confirm }) {
+function SessionPanel({ t, a, apks, row, run, poll, busy, confirm }) {
   const [target, setTarget] = (0, import_react5.useState)(assistant);
   const [scope, setScope] = (0, import_react5.useState)("selfcheck");
   const { phase, sid, key, result } = a;
@@ -1467,7 +1853,7 @@ function SessionPanel({ t, a, apks, row, run, busy, confirm }) {
   return h(import_react5.Fragment, null, h("div", { className: "dsa-row" }, h("h2", null, phaseLabel(t, phase, a.scope)), h("span", { className: "dsa-clock" }, clock(a.remaining))), h("p", null, a.host, " ↔ ", a.model || (row ? deviceName(t, row) : t("Android 设备", "Android device")), row && h(import_react5.Fragment, null, " · ", linkName(t, row), " · ", row.hint)), a.deviceId && h("small", null, t("设备标识", "Device ID"), " · ", a.deviceId.slice(0, 8)), !a.owner ? h("p", { className: "dsa-block" }, t("会话属于另一个视图。这里仅可紧急停止，不可接管授权。", "Another view owns this session. You can only stop it here.")) : h(import_react5.Fragment, null, phase === "pairing" && h("div", { className: "dsa-block", role: "status" }, h("p", null, t("请核对两端的电脑名、手机型号和以下 8 位校验值。", "Compare the computer, phone model and these eight characters on both screens.")), h("div", { className: "dsa-code" }, a.code), h("strong", null, t("完全一致才在手机上确认绑定。若不一致，请立即停止。", "Confirm pairing on the phone only if they match. Otherwise stop now."))), ["hello", "saving", "stopping", "forgetting"].includes(phase) && h("progress", { "aria-label": phaseLabel(t, phase) }), ["bound", "requesting", "active", "paused"].includes(phase) && h("div", { className: "dsa-block" }, h("h3", null, h(Icon, { name: "lock" }), (phase === "bound" ? t("拟申请", "Proposed") : phaseLabel(t, phase, a.scope)) + " · " + scopeName(t, shown) + t(" · 15 分钟", " · 15 minutes")), phase === "bound" ? h("p", null, t("每次只申请一项，手机确认后生效，最长 15 分钟。更换范围需停止并重新连接。插件不会主动将画面发给 AI。", "Choose one mode for up to 15 minutes. Confirm on the phone. Stop and reconnect to change modes. The plugin does not send frames to AI.")) : shown ? h("p", null, scopeNote(t, shown)) : h("p", { className: "dsa-warn" }, t("旧版会话未上报授权范围，无法自检或预览。请停止，再在手机端重新开启会话并授权。", "This session reported no scope, so check and preview are unavailable. Stop it, then start a new session and authorize on the phone.")), phase === "bound" ? h("form", { className: "dsa-fields", onSubmit: (e) => {
     e.preventDefault();
     run("request", { key, sid, target: target.trim(), scope });
-  } }, h("label", null, t("应用包名（仅作任务标识）", "Package name (task label only)"), h("input", { required: true, autoComplete: "off", disabled: busy, maxLength: 255, spellCheck: "false", value: target, onChange: (e) => setTarget(e.target.value) })), h("div", { className: "dsa-scopes", role: "radiogroup", "aria-label": t("授权范围", "Authorization scope") }, SCOPE_OPTIONS.map((option) => h("label", { key: option.id, className: option.id === scope ? "dsa-scope dsa-scope-on" : "dsa-scope" }, h("span", { className: "dsa-radio-line" }, h("input", { type: "radio", name: "dsa-scope", value: option.id, checked: option.id === scope, disabled: busy, onChange: () => setScope(option.id) }), h("strong", null, t(...option.label))), h("small", null, t(...option.note))))), h("button", { disabled: busy || !target.trim(), className: "dsa-primary" }, t("向手机申请授权", "Request approval"))) : h("p", { className: "dsa-mono" }, a.target), phase === "requesting" && h(import_react5.Fragment, null, h("p", { role: "status" }, t("请在手机核对「" + scopeName((zh) => zh, a.scope) + "」范围，选择允许或拒绝。", "Review the " + scopeName((_, en) => en, a.scope) + " scope on the phone, then allow or decline.")), h("progress", { "aria-label": phaseLabel(t, phase) })), phase === "paused" && h("p", { role: "status" }, t("已清除本次操作许可。请先停止，再重新连接和授权。", "Permission cleared. Stop, reconnect and request approval again.")), phase === "active" && h(import_react5.Fragment, null, a.scope === "selfcheck" && h("button", { className: "dsa-primary", disabled: busy || a.checking, onClick: () => run("check", { key, sid, nonce: a.nonce }) }, a.checking ? t("等待回执…", "Waiting for receipt…") : t("运行链路自检", "Run link check")), a.scope === "selfcheck" && result && h("div", { className: "dsa-result", role: "status" }, h(Icon, { name: "check", size: 22 }), h("div", null, h("strong", null, t("链路自检通过", "Link check passed")), h("p", null, "Android ", result.android, " · ", t("往返", "Round trip"), " ", result.ms, " ms · ", new Date(result.at).toLocaleTimeString()))), (a.scope === "preview" || a.scope === "control") && h(Guard, { t, where: "画面预览" }, h(Preview, { t, a: { ...a, apks }, run })))), ["active", "bound", "paused"].includes(phase) && h("button", { disabled: busy, onClick: () => confirm({ type: "forget", row, sid }) }, t("解除双端绑定", "Unpair both ends"))));
+  } }, h("label", null, t("应用包名（仅作任务标识）", "Package name (task label only)"), h("input", { required: true, autoComplete: "off", disabled: busy, maxLength: 255, spellCheck: "false", value: target, onChange: (e) => setTarget(e.target.value) })), h("div", { className: "dsa-scopes", role: "radiogroup", "aria-label": t("授权范围", "Authorization scope") }, SCOPE_OPTIONS.map((option) => h("label", { key: option.id, className: option.id === scope ? "dsa-scope dsa-scope-on" : "dsa-scope" }, h("span", { className: "dsa-radio-line" }, h("input", { type: "radio", name: "dsa-scope", value: option.id, checked: option.id === scope, disabled: busy, onChange: () => setScope(option.id) }), h("strong", null, t(...option.label))), h("small", null, t(...option.note))))), h("button", { disabled: busy || !target.trim(), className: "dsa-primary" }, t("向手机申请授权", "Request approval"))) : h("p", { className: "dsa-mono" }, a.target), phase === "requesting" && h(import_react5.Fragment, null, h("p", { role: "status" }, t("请在手机核对「" + scopeName((zh) => zh, a.scope) + "」范围，选择允许或拒绝。", "Review the " + scopeName((_, en) => en, a.scope) + " scope on the phone, then allow or decline.")), h("progress", { "aria-label": phaseLabel(t, phase) })), phase === "paused" && h("p", { role: "status" }, t("已清除本次操作许可。请先停止，再重新连接和授权。", "Permission cleared. Stop, reconnect and request approval again.")), phase === "active" && h(import_react5.Fragment, null, a.scope === "selfcheck" && h("button", { className: "dsa-primary", disabled: busy || a.checking, onClick: () => run("check", { key, sid, nonce: a.nonce }) }, a.checking ? t("等待回执…", "Waiting for receipt…") : t("运行链路自检", "Run link check")), a.scope === "selfcheck" && result && h("div", { className: "dsa-result", role: "status" }, h(Icon, { name: "check", size: 22 }), h("div", null, h("strong", null, t("链路自检通过", "Link check passed")), h("p", null, "Android ", result.android, " · ", t("往返", "Round trip"), " ", result.ms, " ms · ", new Date(result.at).toLocaleTimeString()))), (a.scope === "preview" || a.scope === "control") && h(Guard, { t, where: "画面预览" }, h(Preview, { t, a: { ...a, apks }, run, poll })))), ["active", "bound", "paused"].includes(phase) && h("button", { disabled: busy, onClick: () => confirm({ type: "forget", row, sid }) }, t("解除双端绑定", "Unpair both ends"))));
 }
 function Confirmation({ t, action, close, busy }) {
   const ref = (0, import_react5.useRef)(null);
@@ -1490,14 +1876,14 @@ function Confirmation({ t, action, close, busy }) {
   }, "aria-labelledby": "dsa-confirm-title" }, h("h2", { id: "dsa-confirm-title" }, install ? t("安装手机助手？", "Install the phone assistant?") : type === "remove" ? t("移除本机记录？", "Remove local pairing?") : t("解除双端绑定？", "Unpair both ends?")), h("p", null, row ? `${deviceName(t, row)} · ${linkName(t, row)} · ${row.hint}` : `${phone.model} · ${phone.id.slice(0, 8)}`), install ? h(import_react5.Fragment, null, h("p", null, t("来源：当前 DSH 插件。仅向所选手机的主用户 0 首次安装以下测试包，不覆盖旧版。不会启动应用、绑定或授权。", "Source: this DSH bundle. First install for user 0 on the selected phone only. No replacement, launch, pairing or authorization.")), h("dl", null, [[t("包名", "Package"), apk.packageName], [t("版本", "Version"), `${apk.version} (${apk.versionCode}) · ${(apk.size / 1048576).toFixed(1)} MiB`], ["APK SHA-256", apk.sha256], [t("签名证书 SHA-256", "Signer SHA-256"), apk.signer]].map(([label, value]) => h("div", { key: label }, h("dt", null, label), h("dd", null, value))))) : h("p", null, type === "remove" ? t("只移除这台电脑上的记录。请另在手机助手中解除电脑绑定。", "This removes the local record only. Also unpair in the phone assistant.") : t("这会结束当前会话并请求清除两端绑定。若未收到回执，请分别核对。", "End the session and clear both pairings. Verify both devices if no receipt arrives.")), h("p", null, t("系统调试信任需要另行撤销。", "Revoke Android debugging trust separately.")), h("div", { className: "dsa-actions" }, h("button", { autoFocus: true, onClick: () => close(false) }, t("取消", "Cancel")), h("button", { disabled: !left || busy, className: install ? "dsa-primary" : "dsa-danger", onClick: () => close(true) }, left ? `${install ? t("确认安装", "Install") : t("确认移除", "Remove")} · ${left}s` : t("已过期", "Expired"))));
 }
 function Workbench({ t }) {
-  const { data, run, refresh, cancel, pending, error, clear, offline } = useStudio();
+  const { data, run, poll, refresh, cancel, pending, error, clear, offline } = useStudio();
   const [choice, choose] = (0, import_react5.useState)("");
   const [action, confirm] = (0, import_react5.useState)(null);
   const [dismissed, dismiss] = (0, import_react5.useState)(0);
   const [warnDismissed, dismissWarn] = (0, import_react5.useState)(false);
   const a = data?.active;
   const chosen = a?.key || choice;
-  const row = data?.devices.find((d) => d.key === chosen);
+  const row = data?.devices?.find((d) => d.key === chosen);
   const busy = Boolean(pending || data?.busy || data?.cleaning || offline);
   const ready = data?.windows && data.version && data.apk && !data.registryError;
   const scan = () => {
@@ -1525,7 +1911,7 @@ function Workbench({ t }) {
   }, add: () => {
     clear();
     choose("");
-  }, confirm }), h("section", { className: "dsa-content" }, h("div", { className: "dsa-steps" }, [t("接入设备", "Connect"), t("助手绑定", "Pair assistant"), t("人工授权", "Authorize")].map((name, i) => h("span", { key: i, "aria-current": i === step ? "step" : void 0, "data-done": i < step }, h("b", null, i < step ? h(Icon, { name: "check", size: 13 }) : i + 1), name))), error && h("div", { className: "dsa-banner dsa-error", role: "alert" }, problem(t, error), h("button", { "aria-label": t("关闭提示", "Dismiss"), onClick: clear }, h(Icon, { name: "close" }))), data?.warning === "tunnel" && !warnDismissed && h("div", { className: "dsa-banner dsa-error", role: "alert" }, t("连接释放异常：端口转发可能未完全关闭。重新插拔数据线或重启 DSH 可恢复。", "Connection release failed: a port forward may still be open. Replug the cable or restart DSH to recover."), h("button", { "aria-label": t("关闭提示", "Dismiss"), onClick: () => dismissWarn(true) }, h(Icon, { name: "close" }))), showLast && h("div", { className: "dsa-banner", role: "status" }, outcome(t, last.reason), h("button", { "aria-label": t("关闭提示", "Dismiss"), onClick: () => dismiss(last.at) }, h(Icon, { name: "close" }))), (op || data.cleaning) && h("div", { role: "status", className: "dsa-progress" }, h("div", { className: "dsa-row" }, data.cleaning ? t("正在释放连接", "Releasing connection") : actions[op] || t("正在处理", "Working"), actions[op] && (!data.busy || data.busy.owner) && h("button", { onClick: cancel }, t("取消等待", "Cancel wait"))), h("progress", { "aria-label": t("进行中", "Working") })), a ? h(Guard, { t, where: "会话面板" }, h(SessionPanel, { key: a.sid, a, apks: data.apks, row, t, run, busy, confirm })) : !ready ? h("p", null, t("请先解决上面的环境检查问题。", "Resolve the environment issues above first.")) : row ? h(Helper, { t, row, apk: data.apk, busy, run, confirm }) : h(Connect, { t, busy, run, scan, hasRows: data.devices.some((d) => d.available) }))), h("footer", null, h(Icon, { name: "shield" }), h("span", null, t("系统配对、助手绑定与本次授权相互独立。停止或解绑不会撤销 Android 的调试信任；可在开发者选项中忘记电脑。", "System pairing, assistant pairing and session approval are separate. To revoke Android debugging trust, forget the computer in Developer options.")))))), action && h(Confirmation, { t, action, close: settle, busy }));
+  }, confirm }), h("section", { className: "dsa-content" }, h("div", { className: "dsa-steps" }, [t("接入设备", "Connect"), t("助手绑定", "Pair assistant"), t("人工授权", "Authorize")].map((name, i) => h("span", { key: i, "aria-current": i === step ? "step" : void 0, "data-done": i < step }, h("b", null, i < step ? h(Icon, { name: "check", size: 13 }) : i + 1), name))), error && h("div", { className: "dsa-banner dsa-error", role: "alert" }, problem(t, error), h("button", { "aria-label": t("关闭提示", "Dismiss"), onClick: clear }, h(Icon, { name: "close" }))), data?.warning === "tunnel" && !warnDismissed && h("div", { className: "dsa-banner dsa-error", role: "alert" }, t("连接释放异常：端口转发可能未完全关闭。重新插拔数据线或重启 DSH 可恢复。", "Connection release failed: a port forward may still be open. Replug the cable or restart DSH to recover."), h("button", { "aria-label": t("关闭提示", "Dismiss"), onClick: () => dismissWarn(true) }, h(Icon, { name: "close" }))), showLast && h("div", { className: "dsa-banner", role: "status" }, outcome(t, last.reason), h("button", { "aria-label": t("关闭提示", "Dismiss"), onClick: () => dismiss(last.at) }, h(Icon, { name: "close" }))), (data.cleaning || actions[op]) && h("div", { role: "status", className: "dsa-progress" }, h("div", { className: "dsa-row" }, data.cleaning ? t("正在释放连接", "Releasing connection") : actions[op], actions[op] && (!data.busy || data.busy.owner) && h("button", { onClick: cancel }, t("取消等待", "Cancel wait"))), h("progress", { "aria-label": t("进行中", "Working") })), a ? h(Guard, { t, where: "会话面板" }, h(SessionPanel, { key: a.sid, a, apks: data.apks, row, t, run, poll, busy, confirm })) : !ready ? h("p", null, t("请先解决上面的环境检查问题。", "Resolve the environment issues above first.")) : row ? h(Helper, { t, row, apk: data.apk, busy, run, confirm }) : h(Connect, { t, busy, run, scan, hasRows: data.devices.some((d) => d.available) }))), h("footer", null, h(Icon, { name: "shield" }), h("span", null, t("系统配对、助手绑定与本次授权相互独立。停止或解绑不会撤销 Android 的调试信任；可在开发者选项中忘记电脑。", "System pairing, assistant pairing and session approval are separate. To revoke Android debugging trust, forget the computer in Developer options.")))))), action && h(Confirmation, { t, action, close: settle, busy }));
 }
 var inject = ["slots", "locale"];
 function apply(ctx) {

@@ -81,7 +81,9 @@ export function useStudio() {
       if (!s.mounted || s.writing !== writing) return
       s.version++
       const { ticket, ...snapshot } = value
-      setData(snapshot)
+      // 只认「完整状态」：有的动作只回一个空对象（例如 endVideo），拿它覆盖
+      // 面板状态会直接把 devices 抹掉，界面当场崩在 devices.find 上。
+      if (snapshot?.devices) setData(snapshot)
       setOffline('')
       return value
     } catch (e) {
@@ -97,8 +99,34 @@ export function useStudio() {
     }
   }
 
-  run.video = (params, signal, stream = crypto.randomUUID()) => {
-    signal.addEventListener('abort', () => post(view, 'endVideo', { ...params, stream }).catch(() => {}), { once: true })
+  // 后台轮询（预览取帧等）不能走 pending：一帧 4.5 秒一次，进度条会一直闪。
+  // 它也不抢写锁——用户正在装的包不该被一次取帧打断——所以忙时直接跳过，
+  // 返回值区分「跳过」和「失败」，让调用方决定要不要说话。
+  async function poll(op, params = {}) {
+    const s = state.current
+    if (!s.mounted) return { skipped: true }
+    if (s.writing) return { skipped: true }
+    const version = s.version
+    try {
+      const value = await post(view, op, params, AbortSignal.timeout(15000))
+      if (!s.mounted || version !== s.version || s.writing) return { skipped: true }
+      s.version++
+      const { ticket, ...snapshot } = value
+      if (snapshot?.devices) setData(snapshot)
+      setOffline('')
+      return value
+    } catch (e) {
+      return { error: s.mounted ? e.message : '' }
+    }
+  }
+
+  run.video = (params, signal, stream = crypto.randomUUID(), why = () => '') => {
+    // 段结束时把「为什么放弃」一起报回去；服务端只把它写进日志。注意这里是
+    // 直接 post，不走 run——endVideo 只回一个空状态，走 run 会把面板内容覆盖掉。
+    signal.addEventListener('abort', () => {
+      const reason = why()
+      post(view, 'endVideo', reason ? { ...params, stream, reason } : { ...params, stream }).catch(() => {})
+    }, { once: true })
     return fetch('/api/android-studio', {
       method: 'POST', mode: 'same-origin', credentials: 'same-origin', cache: 'no-store', signal,
       headers: { 'Content-Type': 'application/json', 'X-DSH-Android': '1' },
@@ -110,5 +138,5 @@ export function useStudio() {
     state.current.writing?.abort()
     post(view, 'cancel', {}).catch(() => {})
   }
-  return { data, run, refresh, cancel, pending, offline, error, clear: () => setError('') }
+  return { data, run, poll, refresh, cancel, pending, offline, error, clear: () => setError('') }
 }
