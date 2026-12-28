@@ -389,6 +389,24 @@ test('live gestures require current stream, fresh bytes, control and unchanged g
   assert.equal(calls.length, 2)
 })
 
+test('投屏画面被缩过时按宽高比判方向，手势仍落到真实屏幕坐标', async () => {
+  const { studio, calls } = previewStudio()
+  let received
+  studio.adb.display = async () => ({ width: 1800, height: 2880, rotation: '0' })
+  studio.adb.video = (_, task, release, tick) => { received = tick; task.addEventListener('abort', release) }
+  await studio.execute({ ...base, op: 'video', stream: VIEW })
+  received()
+  // 平板真实屏幕 1800×2880，screenrecord 缩成 800×1280（同比例）；面板发的是
+  // 画面尺寸，不该因此被判成「屏幕方向已变化」。
+  const gesture = { ...base, op: 'videoGesture', stream: VIEW, width: '800', height: '1280',
+    nx: '0.5000', ny: '0.5000', tx: '0.5000', ty: '0.5000' }
+  await studio.execute(gesture)
+  assert.deepEqual(calls[0].argv, ['900', '1440'], '归一化中心点映射到真实屏幕中心')
+  // 真转了向（宽高比翻转）才该拒绝。
+  studio.adb.display = async () => ({ width: 2880, height: 1800, rotation: '1' })
+  await assert.rejects(studio.execute(gesture), /方向/)
+})
+
 test('live hold presses in place and the wheel scrolls a quarter screen', async () => {
   const { studio, calls } = previewStudio()
   let received

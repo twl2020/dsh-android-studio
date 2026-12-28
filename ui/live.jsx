@@ -54,8 +54,10 @@ export function Live({ t, a, run, leave }) {
     const still = Math.hypot((to.nx - from.nx) * frame.width, (to.ny - from.ny) * frame.height) < SLOP
     const held = still && performance.now() - from.at >= HOLD_MS
     try {
-      const result = await run(held ? 'videoHold' : 'videoGesture',
-        still ? base : { ...base, tx: to.nx.toFixed(4), ty: to.ny.toFixed(4) })
+      // 主控端要求 videoGesture 带全 from→to；原地点击就是终点=起点。
+      // videoHold 没有终点字段，别多塞。
+      const result = await run(held ? 'videoHold' : 'videoGesture', held ? base
+        : { ...base, tx: (still ? from.nx : to.nx).toFixed(4), ty: (still ? from.ny : to.ny).toFixed(4) })
       if (!result) setNote(t('未确认操作，请检查手机或切回截图模式。', 'Unconfirmed. Check phone or switch to snapshots.'))
     } catch (error) {
       // The phone turned after this frame was decoded: re-open the stream so
