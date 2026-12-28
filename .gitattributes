@@ -1,3 +1,5 @@
-﻿# client.js 是构建产物：统一 LF，避免 Windows 上 autocrlf 把工作区换成 CRLF
-# 后让「构建后 git status 必须干净」的 CI 检查误报。
+﻿# 面板源码与构建产物统一 LF：Windows 上 autocrlf 会把工作区换成 CRLF，
+# esbuild 又会把源码里的换行原样带进 client.js，于是 CI 的
+# 「构建后 client.js 必须无差异」会误报。
 client.js text eol=lf
+ui/** text eol=lf
