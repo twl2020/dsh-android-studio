@@ -15,7 +15,10 @@ internal const val HEARTBEAT = 2_000L
 // 6 秒、30 秒都必然误判；容差要盖住整段冻结，所以放到 5 分钟，与电脑端一致。
 internal const val TIMEOUT = 300_000L
 internal const val APPROVAL = 60_000L
-internal const val TTL = 900L
+// 授权不限时：TTL 0 表示「没有期限」，授权只由「立即停止」「电脑端停止」「心跳
+// 断掉」三条路结束。要恢复限时，把它改回 900（电脑端 SCOPE.ttl 也必须一致）。
+internal const val TTL = 0L
+private const val NO_DEADLINE = Long.MAX_VALUE
 
 internal fun digest(value: ByteArray): String = MessageDigest.getInstance("SHA-256")
     .digest(value).joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
@@ -33,7 +36,8 @@ internal fun readFrame(input: InputStream): String {
     return Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes.toByteArray())).toString()
 }
 
-private val positive = Regex("[1-9][0-9]{0,18}")
+// 允许 0：ttl=0 表示授权不限时。seq/ref 之类仍由相等性校验兜住，不会被 0 混过去。
+private val number = Regex("(?:0|[1-9][0-9]{0,18})")
 private val packageName = Regex("[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z][A-Za-z0-9_]*)+")
 
 private fun parse(line: String): Map<String, Any> = JsonReader(line.reader()).use { r ->
@@ -50,7 +54,7 @@ private fun parse(line: String): Map<String, Any> = JsonReader(line.reader()).us
                         it in 0xd800..0xdfff || it == 0x2028 || it == 0x2029
                 })
             }
-            JsonToken.NUMBER -> r.nextString().also { require(it.matches(positive)) }.toLong()
+            JsonToken.NUMBER -> r.nextString().also { require(it.matches(number)) }.toLong()
             else -> error("Invalid value")
         }
     }
@@ -143,7 +147,7 @@ internal class Protocol(
         if (ended) return false
         if (now - lastPing >= TIMEOUT) {
             finish("expired", "连接超时，已停止。请检查电脑端连接。")
-        } else if (now >= state.until) {
+        } else if (state.until != NO_DEADLINE && now >= state.until) {
             finish("expired", "会话已到期，请重新连接。")
         }
         return !ended
@@ -180,7 +184,7 @@ internal class Protocol(
             Choice.ALLOW -> if (state.phase == Phase.REQUEST) {
                 val token = UUID.randomUUID().toString()
                 grant = token
-                move(Phase.ACTIVE, now + TTL * 1000)
+                move(Phase.ACTIVE, if (TTL > 0) now + TTL * 1000 else NO_DEADLINE)
                 send("granted", "target" to state.target, "scope" to state.scope,
                     "actor" to "human", "ttl" to TTL, "grant" to token)
             }

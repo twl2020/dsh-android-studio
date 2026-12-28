@@ -9,7 +9,7 @@ class ProtocolTest {
     private val host = "a".repeat(64)
     private val phone = "b".repeat(64)
     private val id = "11111111-2222-4333-8444-555555555555"
-    private val request = """"target":"dev.dsh.lanchat","scope":"selfcheck","actor":"human","ttl":900"""
+    private val request = """"target":"dev.dsh.lanchat","scope":"selfcheck","actor":"human","ttl":0"""
     private var pin: String? = null
     private val replies = mutableListOf<JsonObject>()
     private val type: String get() = replies.last()["type"].asString
@@ -33,7 +33,7 @@ class ProtocolTest {
         choose(Choice.ALLOW)
         assertEquals("granted", type)
         assertEquals(scope, replies.last()["scope"].asString)
-        assertEquals(900, replies.last()["ttl"].asInt)
+        assertEquals(0, replies.last()["ttl"].asInt)
         return replies.last()["grant"].asString
     }
 
@@ -112,21 +112,21 @@ class ProtocolTest {
         assertEquals(host, pin)
     }
 
-    @Test fun trafficOtherThanPingsDoesNotExtendDeadline() {
+    @Test fun onlyPingsKeepTheConnectionAlive() {
         val token = authorize()
-        engine.tick(2010)
-        assertEquals("ping", type)
-        engine.receive(frame(3, "check", """"grant":"$token""""), 6009)
+        // 别的帧不刷新 lastPing：只有 ping 算「活着」，断链仍按 TIMEOUT 结束。
+        engine.receive(frame(3, "check", """"grant":"$token""""), 100_000)
         assertEquals("checked", type)
-        engine.receive(frame(4, "ping"), 6010)
+        engine.tick(300_010)
         assertEquals("expired", type)
     }
 
-    @Test fun authorizationIsNotExtendedByHeartbeat() {
+    @Test fun authorizationNoLongerExpiresWithTime() {
         authorize()
-        for (i in 1..449) engine.receive(frame(i + 2, "ping"), 20 + i * 2000L)
-        engine.tick(900_020)
-        assertEquals("expired", type)
+        for (i in 1..900) engine.receive(frame(i + 2, "ping"), 20 + i * 2000L)
+        engine.tick(1_800_000)
+        assertEquals("ping", type)
+        assertEquals(Phase.ACTIVE, engine.state.phase)
     }
 
     @Test fun latePairApprovalCannotPersistPin() {
@@ -151,7 +151,7 @@ class ProtocolTest {
     @Test fun unauthorizedScopeAndPathRejected() {
         for (bad in listOf(request.replace("human", "AI"), request.replace("selfcheck", "shell"),
             request.replace("selfcheck", "check"), request.replace("\"scope\":\"selfcheck\"", "\"scope\":true"),
-            request.replace("900", "901"), request.replace("dev.dsh.lanchat", "../file"))) {
+            request.replace("ttl\":0", "ttl\":1"), request.replace("dev.dsh.lanchat", "../file"))) {
             val p = Protocol(phone, host, "m", { host }, {}, {}, {}, 0, "15")
             p.receive(frame(1, "hello", """"host":"PC","known":true"""), 1)
             assertThrows(Exception::class.java) { p.receive(frame(2, "request", bad), 2) }

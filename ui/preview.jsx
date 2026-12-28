@@ -720,7 +720,7 @@ function Snapshots({ t, a, run, poll, start }) {
       '# DSH 安卓真机助手 · 诊断报告', '',
       `- 生成时间：${at.toLocaleString()}`,
       `- 会话：${sid.slice(0, 8)} · 授权范围 ${a.scope} · 设备 ${a.model || '未知'}`,
-      `- 剩余授权：${Math.max(0, Math.floor((a.remaining ?? 0) / 1000))} 秒`,
+      `- 剩余授权：${a.remaining == null ? '不限时' : `${a.remaining} 秒`}`,
       health
         ? `- 设备：Android ${health.release ?? '—'}（API ${health.sdk ?? '—'}）· 电量 ${health.battery ?? '—'}% · 剩余存储 ${health.freeMb == null ? '—' : `${(health.freeMb / 1024).toFixed(1)} GB`}`
         : '- 设备：未读取',

@@ -112,7 +112,7 @@ class SessionService : Service() {
             .setSmallIcon(R.drawable.status)
             .setContentTitle("DSH 真机助手 · ${state.phase.title}")
             .setContentText(if (state.phase == Phase.ACTIVE)
-                "当前授权：${scopeTitle(state.scope)} · 点击查看剩余时间" else "点击查看详情或立即停止")
+                "当前授权（不限时）：${scopeTitle(state.scope)} · 点击停止" else "点击查看详情或立即停止")
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setOnlyAlertOnce(true).setOngoing(true).setContentIntent(open).setDeleteIntent(stop)
             .addAction(Notification.Action.Builder(null, "立即停止", stop).build())

@@ -115,7 +115,8 @@ private fun Workbench(
                             fontFamily = FontFamily.Monospace)
                     }
                     if (phase == Phase.STARTING || phase == Phase.CLOSING) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    if (state.until > 0) Timer(state.until)
+                    if (state.until in 1 until Long.MAX_VALUE) Timer(state.until)
+                    else if (state.until == Long.MAX_VALUE) Text("授权不限时，直到你点「立即停止」", fontWeight = FontWeight.Medium)
                     Text(when (phase) {
                         Phase.OFF -> state.note.ifEmpty { "本机尚未开放连接。只在使用电脑工作台时开启会话。" }
                         Phase.STARTING -> "正在准备本机身份与通知。"
@@ -146,7 +147,7 @@ private fun Workbench(
                         if (state.scope == "preview") "预览不限于上述应用。通知、聊天等可见内容也可能出现在电脑上。"
                         else "预览和控制不限于上述应用。电脑可看到通知和聊天内容，操作可能影响当前打开的任何应用。",
                         color = c.error)
-                    Text("包名仅作任务标识，不会发送给模型。有效期 15 分钟，到期自动失效；可随时点「立即停止」终止，暂停后不可恢复。")
+                    Text("包名仅作任务标识，不会发送给模型。授权一直有效，直到你点「立即停止」；暂停后不可恢复。")
                 }
             } else if (phase == Phase.PAIR) {
                 Panel("只与自己的电脑绑定") {
@@ -166,7 +167,7 @@ private fun Workbench(
                 Button(onClick = { act(if (phase == Phase.PAIR) Choice.PAIR else Choice.ALLOW, state.revision) },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled = ready) {
                     Text(if (phase == Phase.PAIR) "校验值一致，确认绑定"
-                        else "仅允许本次${scopeTitle(state.scope)} · 15 分钟")
+                        else "仅允许本次${scopeTitle(state.scope)}")
                 }
                 OutlinedButton(onClick = { act(Choice.DENY, state.revision) }, modifier = Modifier.fillMaxWidth()) {
                     Text("拒绝并结束")
