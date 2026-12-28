@@ -532,6 +532,8 @@ function Snapshots({ t, a, run, poll, start }) {
       const last = value.queue.results[value.queue.results.length - 1]
       // 最后一份的报告就是面板上该显示的那份；只同步结论行，不覆盖历史。
       if (last) setCaseWanted(last.file)
+      // 队列替用户跑了 N 份，历史回放也得跟着刷新，否则会显示「还没跑过」。
+      loadHistory()
     } catch (error) {
       if (live.current) setCaseError(error.message)
     } finally {

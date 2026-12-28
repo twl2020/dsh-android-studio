@@ -872,6 +872,13 @@ test('V0.6 队列：按文件名顺序跑，第一份不通过就停下，没跑
   const doc = JSON.parse(await readFile(studio.downloadFile('key-1', out.file.name), 'utf8'))
   assert.equal(doc.ran, 2)
   assert.equal(doc.results[1].total, 1)
+  // 队列替用户跑了 N 份，历史回放也要跟着长（新→旧）；否则面板会显示「还没跑过用例」。
+  const hist = await studio.execute({ op: 'caseHistory', view: VIEW, key: 'key-1', sid: 'sid-1' })
+  assert.deepEqual(hist.history.map(row => [row.file, row.conclusion]), [
+    ['b-fail.json', 'failed'],
+    ['a-pass.json', 'passed'],
+  ])
+  assert.ok(hist.history.every(row => row.report?.name), '历史条目要带报告名，回放才能下载')
   // 全部通过时队列结论是 passed。
   await studio.execute({ op: 'caseDelete', view: VIEW, key: 'key-1', sid: 'sid-1', file: 'b-fail.json' })
   await studio.execute({ op: 'caseDelete', view: VIEW, key: 'key-1', sid: 'sid-1', file: 'c-after.json' })

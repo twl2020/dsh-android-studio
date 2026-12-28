@@ -1199,6 +1199,7 @@ function Snapshots({ t, a, run, poll, start }) {
       setCaseQueue({ summary: value.queue, file: value.file });
       const last = value.queue.results[value.queue.results.length - 1];
       if (last) setCaseWanted(last.file);
+      loadHistory();
     } catch (error) {
       if (live.current) setCaseError(error.message);
     } finally {
