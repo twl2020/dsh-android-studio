@@ -669,6 +669,27 @@ function zipNames(buffer) {
   return names
 }
 
+// Extract one stored entry by name, using only the central directory.
+function zipEntry(buffer, wanted) {
+  const end = buffer.length - 22
+  const count = buffer.readUInt16LE(end + 10)
+  let offset = buffer.readUInt32LE(end + 16)
+  for (let i = 0; i < count; i += 1) {
+    const length = buffer.readUInt16LE(offset + 28)
+    const name = buffer.subarray(offset + 46, offset + 46 + length).toString('utf8')
+    const size = buffer.readUInt32LE(offset + 24)
+    const local = buffer.readUInt32LE(offset + 42)
+    if (name === wanted) {
+      const localName = buffer.readUInt16LE(local + 26)
+      const extra = buffer.readUInt16LE(local + 28)
+      const start = local + 30 + localName + extra
+      return buffer.subarray(start, start + size)
+    }
+    offset += 46 + length + buffer.readUInt16LE(offset + 30) + buffer.readUInt16LE(offset + 32)
+  }
+  throw new Error(`no such entry: ${wanted}`)
+}
+
 test('V0.5 证据打包：会话目录 + 现场日志合成 ZIP，可下载且不嵌套旧包', async () => {
   const { studio } = previewStudio()
   const body = { view: VIEW, key: 'key-1', sid: 'sid-1' }
@@ -681,12 +702,19 @@ test('V0.5 证据打包：会话目录 + 现场日志合成 ZIP，可下载且�
   assert.match(local, /sid-1[/\\]bundle-/)
 
   const names = zipNames(await readFile(local))
-  assert.deepEqual(names.sort(), [log.log.name, 'logcat-now.txt', 'summary.md'].sort())
+  assert.deepEqual(names.sort(), [log.log.name, 'logcat-now.txt', 'state.json', 'summary.md'].sort())
+
+  // state.json 带上只活在内存里的会话状态（性能采样、用例历史、上次报告）。
+  const state = JSON.parse(zipEntry(await readFile(local), 'state.json').toString('utf8'))
+  assert.equal(state.device.serial, SERIAL)
+  assert.equal(state.session.scope, 'control')
+  assert.ok(Array.isArray(state.perf))
+  assert.ok(Array.isArray(state.history))
 
   // 再打一次：上一次的 ZIP 不能被卷进来（否则每次打包都翻倍）。
   const again = await studio.execute({ ...body, op: 'bundle' })
   const second = zipNames(await readFile(studio.downloadFile('key-1', again.bundle.name)))
-  assert.deepEqual(second.sort(), [log.log.name, 'logcat-now.txt', 'summary.md'].sort())
+  assert.deepEqual(second.sort(), [log.log.name, 'logcat-now.txt', 'state.json', 'summary.md'].sort())
   assert.ok(!second.some(name => name.endsWith('.zip')))
 })
 

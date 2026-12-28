@@ -1235,6 +1235,7 @@ function Snapshots({ t, a, run, poll, start, quality = 'high', grade = () => {} 
             <a href={`/api/android-studio/file?file=${encodeURIComponent(bundle.name)}&key=${encodeURIComponent(key)}`} download={bundle.name}>{t('下载', 'Download')}</a>
           </p>
         )}
+        <p className="dsa-hint">{t('打包的是本会话目录里已有的证据（截图、日志、报告、差异图），另加一份现场日志与 state.json；会话结束后这些文件会被清理，要留存请先打包下载。', 'Bundles this session’s existing evidence plus a fresh log and state.json; the folder is wiped when the session ends, so download it first.')}</p>
       </details>
       {/* V0.6 用例库：在面板里新建/编辑 cases/*.json，跑过的用例可以一键回放。 */}
       <details
