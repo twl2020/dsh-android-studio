@@ -27,7 +27,7 @@ DSH 左侧栏插件：把一台安卓真机安全地接入本机 DSH，完成**�
 | 应用与文件（V0.3） | 已实现应用列表 / 启动 / 停止 / 卸载、安装插件 apk/、从 Download·DCIM·Documents 导出文件（§8.6），离线单测覆盖 |
 | 模型工具（V0.4/V0.5） | 已实现 android_status / screen / ui / input / app / file / log / perf / case / report 十个工具，共用面板会话与授权校验（§8.7），离线单测覆盖 |
 | 排查与报告（V0.5） | 已实现日志抓取与异常归类、内存/帧统计、诊断报告 Markdown、`cases/` 回归用例执行与报告下载（§8.8），离线单测覆盖 |
-| 用例库与曲线（V0.6） | 已实现面板内新建/编辑/删除 `cases/*.json`、运行历史一键回放、断言步骤 `expect`、应用标识块与版本号、内存/CPU 曲线（§8.9、§8.10），离线单测覆盖 |
+| 用例库与曲线（V0.6） | 已实现面板内新建/编辑/删除 `cases/*.json`、运行历史一键回放、断言步骤 `expect`、应用标识块与版本号、内存/CPU 曲线（§8.9、§8.10、§8.11），离线单测覆盖 |
 | 真机验收（T01/T02/T03/T11/T12 等） | **待真机**，见第 8 节 |
 
 ## 2. 目录结构
@@ -201,7 +201,7 @@ npm run build     # 重新打包 client.js
 
 **截图导出**：`保存截图` / `保存当前画面` 只在用户点击时把已在浏览器内的画面重编码为 PNG 并触发下载（`dsh-phone-<时间戳>-<宽>x<高>.png`），服务端不写文件、不新增凭证，`blob:` URL 在 1 秒后释放。
 
-**离线验证**：`npm test` 114 项通过，投屏相关用例覆盖 SPS 解析与 access unit 切分、8 MiB 帧上限、解码积压拒绝、续流间隔与「仅按请求续流」（`a requested restart reopens one segment and keeps a single owner`）、取流命令必须是 `exec-out` 且原始字节含 `0d 0a` 时不被改写、三类实时手势的坐标换算与拒绝分支（`live hold presses in place and the wheel scrolls a quarter screen`）、旋转后几何重同步（`a rotated phone re-syncs live geometry instead of ending the stream`）、投屏态禁止快照式输入但放行按键、撤销租约即断流、截图导出的文件名与空帧拒绝。
+**离线验证**：`npm test` 119 项通过，投屏相关用例覆盖 SPS 解析与 access unit 切分、8 MiB 帧上限、解码积压拒绝、续流间隔与「仅按请求续流」（`a requested restart reopens one segment and keeps a single owner`）、取流命令必须是 `exec-out` 且原始字节含 `0d 0a` 时不被改写、三类实时手势的坐标换算与拒绝分支（`live hold presses in place and the wheel scrolls a quarter screen`）、旋转后几何重同步（`a rotated phone re-syncs live geometry instead of ending the stream`）、投屏态禁止快照式输入但放行按键、撤销租约即断流、截图导出的文件名与空帧拒绝。
 
 **尚未真机确认**：首帧延迟与操作手感、横竖屏切换后的一次性失败与自动续播、长按与滚轮的命中效果、导航键在投屏态的实际回弹、`保存截图` 的落盘位置。这些需按 §8.3 的授权流程在测试设备上逐项记录，未记录前不得对外声称已通过。
 
@@ -244,7 +244,7 @@ npm run build     # 重新打包 client.js
 
 面板的「排查与报告」折叠区：抓取 100–5000 行 `logcat -d -v threadtime`（可带过滤词，`^[\w.:/-]{1,64}`，可限定最低级别 V/D/I/W/E/F），服务端一次遍历归类为崩溃（`FATAL EXCEPTION` / `AndroidRuntime`）、ANR（`ANR in`）、权限（`Permission Denial` / `SecurityException` / `EACCES`）与网络（`ECONNREFUSED` / `ECONNRESET` / `ETIMEDOUT` / `NetworkOnMainThread`），日志写到 `<会话前 8 位>/logcat-<时间>.txt` 并可下载。性能读取指定包名的 `meminfo`（TOTAL PSS）、`gfxinfo`（rendered / janky / p95）、`gfxinfo framestats`（帧耗时 P50/P90/P99，至少 5 帧才报）与 `dumpsys cpuinfo`（进程 CPU 占比）；另有「测启动耗时」（`am start -W` 的 TotalTime/WaitTime，只按需实测一次）与「内存趋势」（连采四次 PSS）两个按钮。会话建立时还会顺手读一次设备信息（Android 版本、API、电量、剩余存储，缺项显示 —）。「生成诊断报告」把会话、设备、日志统计、性能与用例结论在页面内拼成 Markdown（`dsh-diagnose-<时间>.md`）由浏览器直接下载，不发额外请求。
 
-同一折叠区还能直接跑一份写在插件 `cases/` 目录里的回归用例（`android_case` 工具，或面板里的用例下拉框）：用例是 `{ "name": "...", "steps": [...] }`，支持 `launch / stop / wait / tap / long / swipe / text / key / node / screenshot / expect` 十一种动作；字段写错（比如给 `tap` 写 `toX`）会直接报错而不是静默少做一步。用例最多 40 步，任何一步失败立即停下、其余步骤标记 `skipped`，逐步结果写成 `report-<时间>.json` 落到会话文件目录，可下载、随会话结束清理。
+同一折叠区还能直接跑一份写在插件 `cases/` 目录里的回归用例（`android_case` 工具，或面板里的用例下拉框）：用例是 `{ "name": "...", "params": {...}, "steps": [...] }`，支持 `launch / stop / wait / tap / long / swipe / text / key / node / screenshot / expect` 十一种动作；字段写错（比如给 `tap` 写 `toX`）会直接报错而不是静默少做一步。用例最多 40 步，任何一步失败立即停下、其余步骤标记 `skipped`，逐步结果写成 `report-<时间>.json` 落到会话文件目录，可下载、随会话结束清理。
 
 报告结论固定四种：`passed`（全部执行且断言成立）、`failed`（断言不过）、`blocked`（没连上、会话结束、授权失效或超时——重连后可接着跑）、`cancelled`（面板上按「取消」，已跑完的步骤保留）。`screenshot` 步骤的图落在会话文件目录，文件名列进报告的 `evidence` 并在面板上直接可点；报告可以用 `android_report` 工具或面板「查看上次报告」回取，不必重跑。仓库自带 `cases/smoke.json` 作为样例。
 
@@ -260,7 +260,7 @@ npm run build     # 重新打包 client.js
 
 「排查与报告」里的性能读数现在会累积成曲线：每次「读取性能」记一个 PSS/CPU/帧 p95 点，每次「内存趋势」把四个采样点一起记入（CPU 记 null，不冒充实测），同包名的采样连成折线，面板显示首末区间与净变化。每个会话最多留 60 个点，超出丢弃最旧的；曲线只画当前包名，混入别的应用就看不出趋势。另外 `uiautomator dump` 失败会重试一次（MIUI/HyperOS 在界面切换时常第一次超时），取消信号仍然立刻生效、不会被重试吞掉。
 
-**离线验证**：用例库的保存/读回/删除/坏内容与路径穿越拒绝、应用版本一次往返解析、性能历史的累积与 60 点上限、用例历史、断言的三种 kind 与「不出现即失败」在 `test/studio.test.js` 与 `test/cases.test.js`；`dumpsys package` 的块解析与 dump 重试在 `test/adb.test.js`。全库合计 114 例，`node --test test/*.test.js` 全绿。真机需确认：保存后的用例在目标机型上真的能跑（尤其 `node` 与 `expect` 在真机 dump 速度下的轮询手感），`dumpsys package` 在装有数百个应用的机器上的耗时，以及曲线在多次采样之间的刷新节奏。
+**离线验证**：用例库的保存/读回/删除/坏内容与路径穿越拒绝、应用版本一次往返解析、性能历史的累积与 60 点上限、用例历史、断言的三种 kind 与「不出现即失败」在 `test/studio.test.js` 与 `test/cases.test.js`；`dumpsys package` 的块解析与 dump 重试在 `test/adb.test.js`。全库合计 119 例，`node --test test/*.test.js` 全绿。真机需确认：保存后的用例在目标机型上真的能跑（尤其 `node` 与 `expect` 在真机 dump 速度下的轮询手感），`dumpsys package` 在装有数百个应用的机器上的耗时，以及曲线在多次采样之间的刷新节奏。
 
 ### 8.10 V0.6 断言步骤（实现 + 离线验证，真机待复核）
 
@@ -277,6 +277,35 @@ npm run build     # 重新打包 client.js
 两个刻意的设计：断言失败必须落成 `failed` 而不是 `blocked`，所以失败文案不写「超时」「取消」这类词（`lib/cases.js` 用这些词判断环境中断）；被跳过、没执行到的断言不进 `assertions`——没检查过的事不该在报告里显示成通过。
 
 **离线验证**：`plan()` 对三种 kind、`timeout` 边界（100、20000、缺省 3000）与多余字段的拒绝，`run()` 的成功/失败/`absent` 断言明细与 `meta.device` 的有无，执行端在「首次 dump 即见到」「一直见不到」「先出现后消失」三种时序下的结论与轮询次数，都在 `test/cases.test.js` 与 `test/studio.test.js`。真机需确认：目标机型上一次 dump 的实际耗时决定断言能写多细，`absent` 在动画、键盘弹出时是否会误判。
+
+### 8.11 V0.6 场景参数（实现 + 离线验证，真机待复核）
+
+同一份用例经常要在不同场景下跑：同一个登录流程，换账号、换搜索词。以前只能复制一份文件改文字，改完就分叉。现在用例可以在文件里声明参数：
+
+```json
+{
+  "name": "登录并搜索",
+  "params": { "account": "qa01", "keyword": "耳机" },
+  "steps": [
+    { "do": "node", "text": "账号" },
+    { "do": "text", "text": "{{account}}" },
+    { "do": "expect", "kind": "text", "text": "欢迎 {{account}}" },
+    { "do": "text", "text": "{{keyword}}" }
+  ]
+}
+```
+
+规则只有三条，但每条都为了让错误在保存时就暴露：
+
+- 参数名 `^[a-z][a-z0-9_]{0,23}$`，默认值只能是字符串（≤120 字）、数字或布尔，最多 20 个。运行时数字与布尔按字符串替换——落到设备上的永远是文字。
+- 步骤里的 `{{名字}}` 在 `plan()` 阶段就被替换掉。引用了没声明的参数直接报错，而不是把 `{{名字}}` 原样发到设备上。
+- 覆盖值只能覆盖声明过的名字（`caseRun` 的 `params`、`android_case` 的 `params`、面板上参数输入框），多写一个就拒绝。
+
+报告多一个 `params` 键，记下这次实际用的值（默认值 + 覆盖值合并后的结果）——同一份用例跑两组场景，看报告就知道是哪一组；没有声明参数的报告不出现这个键。面板的用例下拉框换成哪份文件，上方的参数输入框就换成它的默认值；编辑器只读地显示「本用例声明的参数」，保存时原样写回。
+
+一个刻意的边界：参数只替换**字符串字段**（文字、断言文字、包名、动作名），数值字段（坐标、等待毫秒）不参与替换——`"wait": "{{ms}}"` 会被 `integer()` 拒绝，报错比一个「看起来能用、其实没换」的静默失败更好查。
+
+**离线验证**：默认值与覆盖值的替换、数字/布尔转字符串、未声明引用与多余覆盖的拒绝、参数名与默认值的形状、`run()` 报告里 `params` 的有无，都在 `test/cases.test.js`；`caseRun` 端到端把覆盖值送进设备并写进报告在 `test/studio.test.js`。真机需确认：参数化的文字在输入法联想下是否仍按预期输入，以及 `dumpsys`/`uiautomator` 对同一段文字的表示是否稳定（决定 `absent` 断言能不能配上参数）。
 
 ## 9. 依赖与许可
 

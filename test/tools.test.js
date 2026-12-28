@@ -24,7 +24,10 @@ test('V0.4 工具：parameters 是 JSON Schema 而不是参数名映射', () => 
     // 旧写法把 required 塞在单个属性里，JSON Schema 不认这种字段。
     for (const [key, property] of Object.entries(parameters.properties)) {
       assert.equal(property.required, undefined, `${tool.name}.${key} 仍带着 required 字段`)
-      assert.ok(['string', 'number', 'boolean'].includes(property.type), `${tool.name}.${key} 类型不合法`)
+      // 标量直接写类型；对象参数（android_case 的 params）必须声明 additionalProperties。
+      const kind = ['string', 'number', 'boolean'].includes(property.type) ||
+        (property.type === 'object' && typeof property.additionalProperties === 'object')
+      assert.ok(kind, `${tool.name}.${key} 类型不合法`)
       assert.equal(typeof property.description, 'string')
     }
     for (const key of parameters.required) assert.ok(key in parameters.properties, `${tool.name} 的 required 与 properties 不一致`)

@@ -811,3 +811,28 @@ test('V0.6 用例历史：每次运行留一条结论，回放记录可下载对
   assert.ok(studio.downloadFile('key-1', history.history[0].report.name).endsWith(second.file.name),
     '历史里的报告仍在会话下载白名单内')
 })
+
+test('V0.6 参数：运行覆盖值替换进步骤，报告带实际参数，未声明的名字被拒', async () => {
+  const { studio, calls } = previewStudio()
+  await mkdir(studio.cases, { recursive: true })
+  await writeFile(join(studio.cases, 'param.json'), JSON.stringify({
+    name: '参数用例',
+    params: { who: '默认值', tag: 'home' },
+    steps: [{ do: 'text', text: '你好 {{who}}' }, { do: 'expect', kind: 'text', text: '标签 {{tag}}', timeout: 500 }],
+  }))
+  studio.adb.uiTree = async () => [{ text: '标签 home', desc: '', id: '', center: { x: 60, y: 40 } }]
+
+  const out = await studio.execute({
+    op: 'caseRun', view: VIEW, key: 'key-1', sid: 'sid-1', file: 'param.json',
+    params: { who: '李四' },
+  })
+  assert.equal(out.report.conclusion, 'passed')
+  // 默认值 + 覆盖值合在一起，按字符串写进报告。
+  assert.deepEqual(out.report.params, { who: '李四', tag: 'home' })
+  assert.deepEqual(calls.find(call => call.action === 'text').argv, ['你好 李四'])
+
+  await assert.rejects(studio.execute({
+    op: 'caseRun', view: VIEW, key: 'key-1', sid: 'sid-1', file: 'param.json',
+    params: { nobody: 'x' },
+  }), /没有在用例里声明/)
+})

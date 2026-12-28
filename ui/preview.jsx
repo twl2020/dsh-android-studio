@@ -79,9 +79,19 @@ function blankStep(verb) {
   return { do: verb, ...BLANK[verb] }
 }
 
+// 参数默认值统一成字符串，文本框里编辑的就是它。
+function defaultsOf(draft) {
+  const raw = draft?.params && typeof draft.params === 'object' ? draft.params : {}
+  const out = {}
+  for (const [name, value] of Object.entries(raw)) out[name] = String(value)
+  return out
+}
+
 // 面板里存的是数字，发出去前再按白名单整形；服务端仍会逐项校验。
 function caseBody(draft) {
   return {
+    // 参数是文件里声明好的，编辑器不改它，但保存时必须原样带回去，否则会被 plan() 丢掉。
+    ...(draft.params && Object.keys(draft.params).length ? { params: draft.params } : {}),
     name: draft.name.trim(),
     steps: draft.steps.map((step) => {
       const out = { do: step.do }
@@ -215,6 +225,8 @@ function Snapshots({ t, a, run, poll, start }) {
   const [caseBusy, setCaseBusy] = useState(false)
   const [caseInfo, setCaseInfo] = useState(null)
   const [caseError, setCaseError] = useState('')
+  // 本次运行的参数值：选中的用例声明了参数才有内容，默认值来自文件。
+  const [caseArgs, setCaseArgs] = useState({})
   // V0.6 用例库：清单 + 编辑器草稿 + 本次会话的运行历史（回放用）。
   const [lib, setLib] = useState(null)
   const [draft, setDraft] = useState(null)
@@ -486,7 +498,10 @@ function Snapshots({ t, a, run, poll, start }) {
     setCaseBusy(true)
     setCaseError('')
     try {
-      const value = await latest.current('caseRun', { key, sid, file })
+      const value = await latest.current('caseRun', {
+        key, sid, file,
+        ...(Object.keys(caseArgs).length ? { params: caseArgs } : {}),
+      })
       if (!live.current || !value?.report) return
       setCaseInfo({ report: value.report, file: value.file })
       loadHistory()
@@ -551,7 +566,17 @@ function Snapshots({ t, a, run, poll, start }) {
 
   async function readCase(file) {
     const value = await libCall('caseRead', { file })
-    if (value?.draft && live.current) setDraft(value.draft)
+    if (!value?.draft || !live.current) return
+    setDraft(value.draft)
+    // 编辑器打开哪份用例，运行参数就跟着换成它的默认值。
+    setCaseArgs(defaultsOf(value.draft))
+  }
+
+  // 只切换「要运行的用例」：编辑器里没保存的改动不因为下拉框换人而丢掉。
+  async function pickCase(file) {
+    setCaseWanted(file)
+    const value = await libCall('caseRead', { file })
+    if (live.current && value?.draft) setCaseArgs(defaultsOf(value.draft))
   }
 
   async function loadLib() {
@@ -576,7 +601,7 @@ function Snapshots({ t, a, run, poll, start }) {
     const value = await libCall('caseSave', { file, body: JSON.stringify(caseBody(draft)) })
     if (!value || !live.current) return
     if (Array.isArray(value.cases)) setLib(value.cases)
-    if (value.draft) setDraft(value.draft)
+    if (value.draft) { setDraft(value.draft); setCaseArgs(defaultsOf(value.draft)) }
   }
 
   async function deleteCase() {
@@ -1095,7 +1120,7 @@ function Snapshots({ t, a, run, poll, start }) {
             <select
               value={caseWanted}
               disabled={!allowed || caseBusy || !lib?.length}
-              onChange={(event) => setCaseWanted(event.target.value)}
+              onChange={(event) => pickCase(event.target.value)}
             >
               {(lib ?? []).map(name => <option key={name} value={name}>{name}</option>)}
             </select>
@@ -1107,11 +1132,28 @@ function Snapshots({ t, a, run, poll, start }) {
           <button disabled={!allowed || caseBusy || libBusy} onClick={loadLib}>{t('刷新清单', 'Reload list')}</button>
           <button disabled={!allowed || caseBusy} onClick={pullReport}>{t('查看上次报告', 'Last report')}</button>
         </div>
+        {Object.keys(caseArgs).length > 0 && (
+          <div className="dsa-fields" style={{ marginTop: 8 }}>
+            {Object.entries(caseArgs).map(([name, value]) => (
+              <label key={name}>
+                {name}
+                <input
+                  value={value}
+                  disabled={!allowed || caseBusy}
+                  onChange={(event) => setCaseArgs(current => ({ ...current, [name]: event.target.value }))}
+                />
+              </label>
+            ))}
+          </div>
+        )}
         {caseInfo && (
           <>
             <p className="dsa-record-result" role="status">
               {t(...(CONCLUSION[caseInfo.report.conclusion] ?? ['用例结束', 'Case finished']))}
               {` · ${caseInfo.report.passed}/${caseInfo.report.total} `}{t('步', 'steps')}
+              {caseInfo.report.params
+                ? ` · ${Object.entries(caseInfo.report.params).map(([name, value]) => `${name}=${value}`).join(' ')}`
+                : ''}
               {caseInfo.report.failure ? ` · ${caseInfo.report.failure}` : ''}
               {' '}
               <a href={`/api/android-studio/file?file=${encodeURIComponent(caseInfo.file.name)}&key=${encodeURIComponent(key)}`} download={caseInfo.file.name}>{t('下载报告', 'Download report')}</a>
@@ -1158,6 +1200,14 @@ function Snapshots({ t, a, run, poll, start }) {
                 />
               </label>
             </div>
+            {draft.params && Object.keys(draft.params).length > 0 && (
+              <p>
+                {t('本用例声明的参数：', 'Parameters declared by this case: ')}
+                {Object.entries(draft.params).map(([name, value]) => `${name}=${value}`).join('、')}
+                {' '}
+                {t('（步骤里用 {{名字}} 引用，运行前在顶部改值。）', '(reference them as {{name}} in steps; change values above before running.)')}
+              </p>
+            )}
             <ol className="dsa-case-steps">
               {draft.steps.map((step, index) => (
                 <li className="dsa-case-step" key={index}>

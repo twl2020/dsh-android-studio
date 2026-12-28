@@ -803,8 +803,16 @@ var BLANK = {
 function blankStep(verb) {
   return { do: verb, ...BLANK[verb] };
 }
+function defaultsOf(draft) {
+  const raw = draft?.params && typeof draft.params === "object" ? draft.params : {};
+  const out = {};
+  for (const [name, value] of Object.entries(raw)) out[name] = String(value);
+  return out;
+}
 function caseBody(draft) {
   return {
+    // 参数是文件里声明好的，编辑器不改它，但保存时必须原样带回去，否则会被 plan() 丢掉。
+    ...draft.params && Object.keys(draft.params).length ? { params: draft.params } : {},
     name: draft.name.trim(),
     steps: draft.steps.map((step) => {
       const out = { do: step.do };
@@ -907,6 +915,7 @@ function Snapshots({ t, a, run, poll, start }) {
   const [caseBusy, setCaseBusy] = (0, import_react3.useState)(false);
   const [caseInfo, setCaseInfo] = (0, import_react3.useState)(null);
   const [caseError, setCaseError] = (0, import_react3.useState)("");
+  const [caseArgs, setCaseArgs] = (0, import_react3.useState)({});
   const [lib, setLib] = (0, import_react3.useState)(null);
   const [draft, setDraft] = (0, import_react3.useState)(null);
   const [libBusy, setLibBusy] = (0, import_react3.useState)(false);
@@ -1159,7 +1168,12 @@ function Snapshots({ t, a, run, poll, start }) {
     setCaseBusy(true);
     setCaseError("");
     try {
-      const value = await latest.current("caseRun", { key, sid, file });
+      const value = await latest.current("caseRun", {
+        key,
+        sid,
+        file,
+        ...Object.keys(caseArgs).length ? { params: caseArgs } : {}
+      });
       if (!live.current || !value?.report) return;
       setCaseInfo({ report: value.report, file: value.file });
       loadHistory();
@@ -1215,7 +1229,14 @@ function Snapshots({ t, a, run, poll, start }) {
   }
   async function readCase(file) {
     const value = await libCall("caseRead", { file });
-    if (value?.draft && live.current) setDraft(value.draft);
+    if (!value?.draft || !live.current) return;
+    setDraft(value.draft);
+    setCaseArgs(defaultsOf(value.draft));
+  }
+  async function pickCase(file) {
+    setCaseWanted(file);
+    const value = await libCall("caseRead", { file });
+    if (live.current && value?.draft) setCaseArgs(defaultsOf(value.draft));
   }
   async function loadLib() {
     const value = await libCall("caseList");
@@ -1236,7 +1257,10 @@ function Snapshots({ t, a, run, poll, start }) {
     const value = await libCall("caseSave", { file, body: JSON.stringify(caseBody(draft)) });
     if (!value || !live.current) return;
     if (Array.isArray(value.cases)) setLib(value.cases);
-    if (value.draft) setDraft(value.draft);
+    if (value.draft) {
+      setDraft(value.draft);
+      setCaseArgs(defaultsOf(value.draft));
+    }
   }
   async function deleteCase() {
     if (!draft || libBusy) return;
@@ -1557,11 +1581,19 @@ function Snapshots({ t, a, run, poll, start }) {
       {
         value: caseWanted,
         disabled: !allowed || caseBusy || !lib?.length,
-        onChange: (event) => setCaseWanted(event.target.value)
+        onChange: (event) => pickCase(event.target.value)
       },
       (lib ?? []).map((name) => /* @__PURE__ */ import_react3.default.createElement("option", { key: name, value: name }, name))
     )), /* @__PURE__ */ import_react3.default.createElement("button", { disabled: !allowed || caseBusy || !caseWanted, onClick: () => runCase() }, caseBusy ? t("执行中…", "Running…") : t("运行用例", "Run case")), caseBusy && /* @__PURE__ */ import_react3.default.createElement("button", { className: "dsa-danger", onClick: cancelCase }, t("取消", "Cancel")), /* @__PURE__ */ import_react3.default.createElement("button", { disabled: !allowed || caseBusy || libBusy, onClick: loadLib }, t("刷新清单", "Reload list")), /* @__PURE__ */ import_react3.default.createElement("button", { disabled: !allowed || caseBusy, onClick: pullReport }, t("查看上次报告", "Last report"))),
-    caseInfo && /* @__PURE__ */ import_react3.default.createElement(import_react3.default.Fragment, null, /* @__PURE__ */ import_react3.default.createElement("p", { className: "dsa-record-result", role: "status" }, t(...CONCLUSION[caseInfo.report.conclusion] ?? ["用例结束", "Case finished"]), ` · ${caseInfo.report.passed}/${caseInfo.report.total} `, t("步", "steps"), caseInfo.report.failure ? ` · ${caseInfo.report.failure}` : "", " ", /* @__PURE__ */ import_react3.default.createElement("a", { href: `/api/android-studio/file?file=${encodeURIComponent(caseInfo.file.name)}&key=${encodeURIComponent(key)}`, download: caseInfo.file.name }, t("下载报告", "Download report")), (caseInfo.report.evidence ?? []).map((item) => /* @__PURE__ */ import_react3.default.createElement("span", { key: item.file }, " · ", /* @__PURE__ */ import_react3.default.createElement(
+    Object.keys(caseArgs).length > 0 && /* @__PURE__ */ import_react3.default.createElement("div", { className: "dsa-fields", style: { marginTop: 8 } }, Object.entries(caseArgs).map(([name, value]) => /* @__PURE__ */ import_react3.default.createElement("label", { key: name }, name, /* @__PURE__ */ import_react3.default.createElement(
+      "input",
+      {
+        value,
+        disabled: !allowed || caseBusy,
+        onChange: (event) => setCaseArgs((current) => ({ ...current, [name]: event.target.value }))
+      }
+    )))),
+    caseInfo && /* @__PURE__ */ import_react3.default.createElement(import_react3.default.Fragment, null, /* @__PURE__ */ import_react3.default.createElement("p", { className: "dsa-record-result", role: "status" }, t(...CONCLUSION[caseInfo.report.conclusion] ?? ["用例结束", "Case finished"]), ` · ${caseInfo.report.passed}/${caseInfo.report.total} `, t("步", "steps"), caseInfo.report.params ? ` · ${Object.entries(caseInfo.report.params).map(([name, value]) => `${name}=${value}`).join(" ")}` : "", caseInfo.report.failure ? ` · ${caseInfo.report.failure}` : "", " ", /* @__PURE__ */ import_react3.default.createElement("a", { href: `/api/android-studio/file?file=${encodeURIComponent(caseInfo.file.name)}&key=${encodeURIComponent(key)}`, download: caseInfo.file.name }, t("下载报告", "Download report")), (caseInfo.report.evidence ?? []).map((item) => /* @__PURE__ */ import_react3.default.createElement("span", { key: item.file }, " · ", /* @__PURE__ */ import_react3.default.createElement(
       "a",
       {
         href: `/api/android-studio/file?file=${encodeURIComponent(item.file)}&key=${encodeURIComponent(key)}`,
@@ -1592,7 +1624,7 @@ function Snapshots({ t, a, run, poll, start }) {
         disabled: !allowed || libBusy,
         onChange: (event) => setDraft({ ...draft, name: event.target.value })
       }
-    ))), /* @__PURE__ */ import_react3.default.createElement("ol", { className: "dsa-case-steps" }, draft.steps.map((step, index) => /* @__PURE__ */ import_react3.default.createElement("li", { className: "dsa-case-step", key: index }, /* @__PURE__ */ import_react3.default.createElement(
+    ))), draft.params && Object.keys(draft.params).length > 0 && /* @__PURE__ */ import_react3.default.createElement("p", null, t("本用例声明的参数：", "Parameters declared by this case: "), Object.entries(draft.params).map(([name, value]) => `${name}=${value}`).join("、"), " ", t("（步骤里用 {{名字}} 引用，运行前在顶部改值。）", "(reference them as {{name}} in steps; change values above before running.)")), /* @__PURE__ */ import_react3.default.createElement("ol", { className: "dsa-case-steps" }, draft.steps.map((step, index) => /* @__PURE__ */ import_react3.default.createElement("li", { className: "dsa-case-step", key: index }, /* @__PURE__ */ import_react3.default.createElement(
       "select",
       {
         value: step.do,

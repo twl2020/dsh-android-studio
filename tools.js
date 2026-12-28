@@ -271,21 +271,27 @@ export function androidTools(studio) {
     },
     {
       name: 'android_case',
-      description: '跑一份写在插件 cases/ 目录里的回归用例（JSON：name + steps，支持 launch/stop/wait/tap/long/swipe/text/key/node/screenshot/expect），逐步执行并把 report.json 与截图证据写进会话文件目录；任何一步失败即停止并如实记录，结论是 passed / failed / blocked / cancelled 之一。断言步骤写成 {"do":"expect","kind":"text|node|absent","text":"保存成功","timeout":3000}：等到含该文字的控件出现（text/node）或消失（absent）才算这一步通过，超时则用例失败并给出最后看到的界面片段。不传 file 则列出可用用例。需要「操作控制」授权。',
+      description: '跑一份写在插件 cases/ 目录里的回归用例（JSON：name + params + steps，支持 launch/stop/wait/tap/long/swipe/text/key/node/screenshot/expect），逐步执行并把 report.json 与截图证据写进会话文件目录；任何一步失败即停止并如实记录，结论是 passed / failed / blocked / cancelled 之一。断言步骤写成 {"do":"expect","kind":"text|node|absent","text":"保存成功","timeout":3000}：等到含该文字的控件出现（text/node）或消失（absent）才算这一步通过，超时则用例失败并给出最后看到的界面片段。用例可以声明 params（名字→默认值），步骤里用 {{名字}} 引用文字，运行时传 params 覆盖；报告里记下这次实际用的值。不传 file 则列出可用用例。需要「操作控制」授权。',
       parameters: schema({
         file: { type: 'string', description: 'cases/ 目录下的文件名，如 smoke.json。' },
+        params: {
+          type: 'object',
+          additionalProperties: { anyOf: [{ type: 'string' }, { type: 'number' }, { type: 'boolean' }] },
+          description: '要覆盖的场景参数，键必须是用例里声明过的名字。',
+        },
       }, ['file']),
       output: {
         schema: { type: 'object', properties: {} },
         render: (args, value) => text(value.report
           ? `${LABEL[value.report.conclusion] ?? '用例结束'}：${value.report.passed}/${value.report.total} 步`
             + (value.report.assertions?.length ? `，断言 ${value.report.assertions.filter(row => row.ok).length}/${value.report.assertions.length}` : '')
+            + (value.report.params ? `，参数 ${Object.entries(value.report.params).map(([k, v]) => `${k}=${v}`).join(' ')}` : '')
             + `\n${value.report.failure ?? ''}\n报告：${value.path}`
           : `可用用例：${(value.cases ?? []).join('、') || '（没有用例文件）'}`),
       },
-      async execute({ file } = {}) {
+      async execute({ file, params } = {}) {
         if (file === undefined) return { cases: await studio.caseList() }
-        const result = await studio.caseRun(file)
+        const result = await studio.caseRun(file, params)
         return { report: result.report, path: result.path }
       },
     },

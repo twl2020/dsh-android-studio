@@ -198,3 +198,51 @@ test('V0.6 断言：meta.device 存在才写进报告', async () => {
   const withoutDevice = await run(plan(base()), { act: async () => 'ok' })
   assert.equal('device' in withoutDevice, false)
 })
+
+test('V0.6 参数：默认值替换进文本与资源键，报告带上实际用的参数', async () => {
+  const built = plan({
+    name: '参数用例',
+    params: { who: '张三', count: 2, flag: true },
+    steps: [
+      { do: 'text', text: '你好 {{who}}' },
+      { do: 'expect', kind: 'text', text: '共 {{ count }} 条' },
+    ],
+  })
+  assert.deepEqual(built.steps, [
+    { do: 'text', text: '你好 张三' },
+    { do: 'expect', kind: 'text', text: '共 2 条', ms: 3000 },
+  ])
+  // 数字与布尔按字符串替换，落到设备上的永远是文字。
+  assert.deepEqual(built.params, { who: '张三', count: '2', flag: 'true' })
+
+  const report = await run(built, { act: async () => 'ok' })
+  assert.deepEqual(report.params, { who: '张三', count: '2', flag: 'true' })
+})
+
+test('V0.6 参数：运行覆盖值替换默认值，未声明的名字被拒绝', () => {
+  const built = plan({ name: 'x', params: { who: '默认' }, steps: [{ do: 'text', text: '{{who}}' }] }, { params: { who: '李四' } })
+  assert.deepEqual(built.steps, [{ do: 'text', text: '李四' }])
+
+  assert.throws(
+    () => plan({ name: 'x', params: { who: 'a' }, steps: [{ do: 'text', text: 'a' }] }, { params: { other: 'b' } }),
+    /没有在用例里声明/,
+  )
+  // 引用没声明的参数直接报错，而不是把 {{name}} 原样发给设备。
+  assert.throws(() => plan({ name: 'x', steps: [{ do: 'text', text: 'hi {{missing}}' }] }), /未声明的参数「missing」/)
+})
+
+test('V0.6 参数：形状不对一律给可读原因', () => {
+  assert.throws(() => plan({ name: 'x', params: [], steps: [{ do: 'wait' }] }), /params 必须是/)
+  assert.throws(() => plan({ name: 'x', params: { Bad: 1 }, steps: [{ do: 'wait' }] }), /参数名「Bad」不合法/)
+  assert.throws(() => plan({ name: 'x', params: { a: null }, steps: [{ do: 'wait' }] }), /默认值必须是/)
+  assert.throws(() => plan({ name: 'x', params: { a: 'x'.repeat(121) }, steps: [{ do: 'wait' }] }), /默认值必须是/)
+  assert.throws(
+    () => plan({ name: 'x', params: { a: 'x' }, steps: [{ do: 'wait' }] }, { params: { a: [] } }),
+    /运行参数「a」必须是/,
+  )
+})
+
+test('V0.6 参数：没有参数时报告不出现 params 键', async () => {
+  const report = await run(plan(base()), { act: async () => 'ok' })
+  assert.equal('params' in report, false)
+})
