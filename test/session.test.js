@@ -106,3 +106,30 @@ test('授权不限时：面板拿不到剩余秒数，只有停止或失联能�
   assert.equal(session.snapshot().remaining, null)
   assert.deepEqual(reasons, [])
 })
+
+test('暂停后可以继续：再发一次 request，范围与目标沿用原会话', () => {
+  const target = 'dev.dsh.androidassistant'
+  const frames = []
+  const socket = new EventEmitter()
+  socket.write = (line) => { frames.push(JSON.parse(String(line))); return true }
+  socket.destroy = () => {}
+  const session = new Session({
+    socket, hostPin: 'p', pin: 'a'.repeat(64), host: 'DSH', known: true,
+    remember: async () => ({ id: 'd' }), onEnd: () => {}, now: () => 0,
+  })
+  session.phase = 'active'
+  session.target = target
+  session.scope = 'control'
+  session.pause()
+  assert.equal(session.phase, 'paused')
+  session.resume()
+  assert.equal(session.phase, 'requesting')
+  const last = frames.at(-1)
+  assert.equal(last.type, 'request')
+  assert.equal(last.target, target)
+  assert.equal(last.scope, 'control')
+  assert.equal(last.ttl, 0)
+  // 已经暂停以外的状态不能再「继续」，免得把 active 会话打回征询。
+  session.phase = 'active'
+  assert.throws(() => session.resume(), /授权状态不允许/)
+})

@@ -95,6 +95,18 @@ class ProtocolTest {
         assertEquals("paused", type)
     }
 
+    @Test fun pausedSessionAcceptsANewRequestWhenDesktopResumes() {
+        authorize()
+        choose(Choice.PAUSE)
+        assertEquals(Phase.PAUSED, engine.state.phase)
+        // 电脑端点「继续会话」：同一绑定上再申请一次，状态回到待核准。
+        engine.receive(frame(3, "request", request), 30)
+        assertEquals(Phase.REQUEST, engine.state.phase)
+        choose(Choice.ALLOW, 31)
+        assertEquals("granted", type)
+        assertEquals(Phase.ACTIVE, engine.state.phase)
+    }
+
     @Test fun desktopMayPauseAndForgetOnlyItsOwnBinding() {
         authorize()
         engine.receive(frame(3, "paused"), 100)

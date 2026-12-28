@@ -232,7 +232,8 @@ internal class Protocol(
             "request" -> {
                 fields("target", "actor", "scope", "ttl")
                 val scope = data["scope"]
-                require(state.phase == Phase.BOUND && data["actor"] == "human" && data["ttl"] == TTL &&
+                require(state.phase == Phase.BOUND || state.phase == Phase.PAUSED)
+                require(data["actor"] == "human" && data["ttl"] == TTL &&
                     (scope == "selfcheck" || scope == "preview" || scope == "control"))
                 val target = data["target"] as String
                 require(target.length <= 255 && target.matches(packageName))
