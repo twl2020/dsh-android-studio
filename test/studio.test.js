@@ -1247,3 +1247,11 @@ test('V1.0 用例历史：按设备落盘，重开 Studio 也能回放', async (
   assert.deepEqual(rows.map(row => row.conclusion), ['failed', 'passed'])
   assert.equal(rows[0].serial, SERIAL, '落盘记录带设备序列号')
 })
+
+test('V1.0 并发上限：已连 3 台时第 4 台直接被挡住', async () => {
+  const studio = makeStudio()
+  const stub = { key: 'k', view: VIEW, device: { serial: 'S' }, session: { sid: 'sid' } }
+  for (const sid of ['a', 'b', 'c']) studio.sessions.set(sid, { ...stub })
+  await assert.rejects(() => studio.start({ key: 'key-1', serial: SERIAL, id: '42' }, VIEW), /最多同时连 3 台设备/)
+  assert.equal(studio.sessions.size, 3, '被挡住的那次不该登记任何会话')
+})
