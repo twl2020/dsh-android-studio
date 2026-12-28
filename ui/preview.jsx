@@ -28,6 +28,13 @@ const REFRESH_MS = 2000
 const TAP_SLOP = 24
 const HOLD_MS = 600
 // 用例的四种结论：阻塞是环境断了（重连可接着跑），取消是用户中途停下。
+const CHANGED = {
+  fixed: ['由失败转通过', 'Failed → passed'],
+  broke: ['由通过转失败', 'Passed → failed'],
+  added: ['这次多了一步', 'Step added'],
+  removed: ['这次少了一步', 'Step removed'],
+}
+
 const CONCLUSION = {
   passed: ['用例通过', 'Case passed'],
   failed: ['用例失败', 'Case failed'],
@@ -253,6 +260,10 @@ function Snapshots({ t, a, run, poll, start, quality = 'high', grade = () => {} 
   const [libBusy, setLibBusy] = useState(false)
   const [libError, setLibError] = useState('')
   const [history, setHistory] = useState([])
+  // 筛选只影响列表显示；对比默认拿最近一次当基准，可改选更早的一次。
+  const [histOnly, setHistOnly] = useState('all')
+  const [cmpFrom, setCmpFrom] = useState(1)
+  const [compare, setCompare] = useState(null)
   // V0.6 视觉回归：最近两次运行的逐张对比结果。
   const [diff, setDiff] = useState(null)
   // V0.6 应用版本号与性能历史曲线。
@@ -638,6 +649,23 @@ function Snapshots({ t, a, run, poll, start, quality = 'high', grade = () => {} 
   }
 
   // 视觉回归：把同一用例最近两次的截图逐张对比，差异图可以直接下载。
+  // 两次运行的逐步对比：历史里只存摘要，报告正文要按文件名读回来。
+  async function compareRun() {
+    if (caseBusy || history.length < 2) return
+    setCaseBusy(true)
+    setCaseError('')
+    setCompare(null)
+    try {
+      const value = await latest.current('caseCompare', { key, sid, from: String(cmpFrom), to: '0' })
+      if (!live.current || !value?.compare) return
+      setCompare(value.compare)
+    } catch (error) {
+      if (live.current) setCaseError(error.message)
+    } finally {
+      if (live.current) setCaseBusy(false)
+    }
+  }
+
   async function runDiff() {
     if (caseBusy || !caseWanted) return
     setCaseBusy(true)
@@ -869,6 +897,11 @@ function Snapshots({ t, a, run, poll, start, quality = 'high', grade = () => {} 
   const dark = shot && !front && shot.bytes < 60000
   // 曲线只画当前包名：混进别的应用就分不清是谁在涨。
   const chartPkg = perfPkg.trim() || perf?.pkg || ''
+  const shownHistory = history.filter(row => (histOnly === 'all'
+    ? true
+    : histOnly === 'fail'
+      ? row.conclusion !== 'passed'
+      : row.file === caseWanted))
   const memoryPoints = perfHistory
     .filter(row => row.pkg === chartPkg && row.pssKb != null)
     .map(row => ({ at: row.at, value: row.pssKb / 1024 }))
@@ -1476,8 +1509,58 @@ function Snapshots({ t, a, run, poll, start, quality = 'high', grade = () => {} 
             ))}
           </div>
         )}
+        <div className="dsa-row" style={{ marginBottom: 4 }}>
+          <select
+            aria-label={t('筛选运行历史', 'Filter run history')}
+            value={histOnly}
+            onChange={event => setHistOnly(event.target.value)}
+          >
+            <option value="all">{t('全部运行', 'All runs')}</option>
+            <option value="fail">{t('只看失败', 'Failures only')}</option>
+            {caseWanted && <option value="file">{t('只看当前用例', 'Current case only')}</option>}
+          </select>
+          <select
+            aria-label={t('对比基准', 'Compare against')}
+            value={cmpFrom}
+            disabled={history.length < 2}
+            onChange={event => setCmpFrom(Number(event.target.value))}
+          >
+            {history.slice(1).map((row, index) => (
+              <option key={`${row.at}-${index}`} value={index + 1}>
+                {`${new Date(row.at).toLocaleTimeString()} · ${row.file} · ${row.passed}/${row.total}`}
+              </option>
+            ))}
+          </select>
+          <button disabled={!allowed || caseBusy || history.length < 2} onClick={compareRun}>
+            {t('与最近一次对比', 'Compare with latest')}
+          </button>
+        </div>
+        {compare && (
+          <div role="status" style={{ padding: '2px 0 6px' }}>
+            <p style={{ margin: 0 }}>
+              {`${t('两次对比', 'Step compare')} · ${compare.before?.passed ?? 0}/${compare.before?.total ?? 0} → ${compare.after?.passed ?? 0}/${compare.after?.total ?? 0} · ${compare.before?.ms ?? 0} → ${compare.after?.ms ?? 0} ms`}
+            </p>
+            {compare.params?.changed && (
+              <p className="dsa-warn" style={{ margin: '2px 0' }}>{t('两次的参数不一样，结果不同可能先出在参数上。', 'The two runs used different params.')}</p>
+            )}
+            {compare.same && (
+              <p style={{ margin: '2px 0' }}>{t('结论、参数与每一步都对得上。', 'Conclusion, params and every step match.')}</p>
+            )}
+            {compare.changed.map(row => (
+              <div className="dsa-row" key={row.index} style={{ padding: '2px 0' }}>
+                <span className="dsa-mono">
+                  {`${t('第', 'No.')} ${row.index + 1} ${row.do} · ${CHANGED[row.state] ? t(...CHANGED[row.state]) : row.state} · ${row.left ?? '—'} → ${row.right ?? '—'} ms`}
+                  {row.delta == null ? '' : ` (${row.delta > 0 ? '+' : ''}${row.delta})`}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
         {!history.length && <p>{t('本次会话还没有跑过用例。', 'No case has run in this session yet.')}</p>}
-        {history.map(row => (
+        {history.length > 0 && !shownHistory.length && (
+          <p>{t('没有符合筛选条件的运行。', 'No run matches the filter.')}</p>
+        )}
+        {shownHistory.map(row => (
           <div className="dsa-row" key={`${row.at}-${row.report?.name ?? row.file}`} style={{ padding: '3px 0' }}>
             <span className="dsa-mono" style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
               {row.via === 'queue' ? t('队列 · ', 'Queue · ') : ''}

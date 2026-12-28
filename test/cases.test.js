@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
-import { filename, LIMIT, plan, run } from '../lib/cases.js'
+import { compareReports, filename, LIMIT, plan, run } from '../lib/cases.js'
 
 const base = () => ({ name: '登录冒烟', steps: [{ do: 'key', name: 'HOME' }, { do: 'wait', ms: 100 }] })
 

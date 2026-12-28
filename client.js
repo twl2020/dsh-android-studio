@@ -730,6 +730,12 @@ function Live({ t, a, run, leave, quality = "high" }) {
 var REFRESH_MS = 2e3;
 var TAP_SLOP = 24;
 var HOLD_MS2 = 600;
+var CHANGED = {
+  fixed: ["由失败转通过", "Failed → passed"],
+  broke: ["由通过转失败", "Passed → failed"],
+  added: ["这次多了一步", "Step added"],
+  removed: ["这次少了一步", "Step removed"]
+};
 var CONCLUSION = {
   passed: ["用例通过", "Case passed"],
   failed: ["用例失败", "Case failed"],
@@ -939,6 +945,9 @@ function Snapshots({ t, a, run, poll, start, quality = "high", grade = () => {
   const [libBusy, setLibBusy] = (0, import_react3.useState)(false);
   const [libError, setLibError] = (0, import_react3.useState)("");
   const [history, setHistory] = (0, import_react3.useState)([]);
+  const [histOnly, setHistOnly] = (0, import_react3.useState)("all");
+  const [cmpFrom, setCmpFrom] = (0, import_react3.useState)(1);
+  const [compare, setCompare] = (0, import_react3.useState)(null);
   const [diff, setDiff] = (0, import_react3.useState)(null);
   const [versions, setVersions] = (0, import_react3.useState)(null);
   const [perfHistory, setPerfHistory] = (0, import_react3.useState)([]);
@@ -1292,6 +1301,21 @@ function Snapshots({ t, a, run, poll, start, quality = "high", grade = () => {
     } catch {
     }
   }
+  async function compareRun() {
+    if (caseBusy || history.length < 2) return;
+    setCaseBusy(true);
+    setCaseError("");
+    setCompare(null);
+    try {
+      const value = await latest.current("caseCompare", { key, sid, from: String(cmpFrom), to: "0" });
+      if (!live.current || !value?.compare) return;
+      setCompare(value.compare);
+    } catch (error) {
+      if (live.current) setCaseError(error.message);
+    } finally {
+      if (live.current) setCaseBusy(false);
+    }
+  }
   async function runDiff() {
     if (caseBusy || !caseWanted) return;
     setCaseBusy(true);
@@ -1503,6 +1527,7 @@ function Snapshots({ t, a, run, poll, start, quality = "high", grade = () => {
   const front = shot?.focus?.startsWith("dev.dsh.androidassistant");
   const dark = shot && !front && shot.bytes < 6e4;
   const chartPkg = perfPkg.trim() || perf?.pkg || "";
+  const shownHistory = history.filter((row) => histOnly === "all" ? true : histOnly === "fail" ? row.conclusion !== "passed" : row.file === caseWanted);
   const memoryPoints = perfHistory.filter((row) => row.pkg === chartPkg && row.pssKb != null).map((row) => ({ at: row.at, value: row.pssKb / 1024 }));
   const cpuPoints = perfHistory.filter((row) => row.pkg === chartPkg && row.cpuPct != null).map((row) => ({ at: row.at, value: row.cpuPct }));
   const netRows = perfHistory.filter((row) => row.pkg === chartPkg && row.rxBytes != null && row.txBytes != null);
@@ -1812,8 +1837,30 @@ function Snapshots({ t, a, run, poll, start, quality = "high", grade = () => {
       t("对比最近两次", "Diff last two runs")
     ), /* @__PURE__ */ import_react3.default.createElement("span", { className: "dsa-hint" }, t("按截图顺序逐张比，尺寸变了算整体不一致。", "Pairs shots by step order; a size change counts as a mismatch."))),
     diff && /* @__PURE__ */ import_react3.default.createElement("div", { style: { padding: "2px 0 6px" } }, /* @__PURE__ */ import_react3.default.createElement("p", { style: { margin: 0 } }, `${t("视觉回归", "Visual diff")} · ${diff.base} → ${diff.next} · `, diff.overall == null ? t("这一对没法比", "Not comparable") : t(`整体差异 ${(diff.overall * 100).toFixed(1)}%`, `Overall diff ${(diff.overall * 100).toFixed(1)}%`)), diff.pairs.map((row) => /* @__PURE__ */ import_react3.default.createElement("div", { className: "dsa-row", key: row.index, style: { padding: "2px 0" } }, /* @__PURE__ */ import_react3.default.createElement("span", { className: "dsa-mono" }, `${t("第", "No.")} ${row.index + 1} ${t("张", "shot")} · `, row.reason || `${((row.ratio ?? 0) * 100).toFixed(2)}%`), row.name && /* @__PURE__ */ import_react3.default.createElement("a", { href: `/api/android-studio/file?file=${encodeURIComponent(row.name)}&key=${encodeURIComponent(key)}`, download: row.name }, t("差异图", "Diff image"))))),
+    /* @__PURE__ */ import_react3.default.createElement("div", { className: "dsa-row", style: { marginBottom: 4 } }, /* @__PURE__ */ import_react3.default.createElement(
+      "select",
+      {
+        "aria-label": t("筛选运行历史", "Filter run history"),
+        value: histOnly,
+        onChange: (event) => setHistOnly(event.target.value)
+      },
+      /* @__PURE__ */ import_react3.default.createElement("option", { value: "all" }, t("全部运行", "All runs")),
+      /* @__PURE__ */ import_react3.default.createElement("option", { value: "fail" }, t("只看失败", "Failures only")),
+      caseWanted && /* @__PURE__ */ import_react3.default.createElement("option", { value: "file" }, t("只看当前用例", "Current case only"))
+    ), /* @__PURE__ */ import_react3.default.createElement(
+      "select",
+      {
+        "aria-label": t("对比基准", "Compare against"),
+        value: cmpFrom,
+        disabled: history.length < 2,
+        onChange: (event) => setCmpFrom(Number(event.target.value))
+      },
+      history.slice(1).map((row, index) => /* @__PURE__ */ import_react3.default.createElement("option", { key: `${row.at}-${index}`, value: index + 1 }, `${new Date(row.at).toLocaleTimeString()} · ${row.file} · ${row.passed}/${row.total}`))
+    ), /* @__PURE__ */ import_react3.default.createElement("button", { disabled: !allowed || caseBusy || history.length < 2, onClick: compareRun }, t("与最近一次对比", "Compare with latest"))),
+    compare && /* @__PURE__ */ import_react3.default.createElement("div", { role: "status", style: { padding: "2px 0 6px" } }, /* @__PURE__ */ import_react3.default.createElement("p", { style: { margin: 0 } }, `${t("两次对比", "Step compare")} · ${compare.before?.passed ?? 0}/${compare.before?.total ?? 0} → ${compare.after?.passed ?? 0}/${compare.after?.total ?? 0} · ${compare.before?.ms ?? 0} → ${compare.after?.ms ?? 0} ms`), compare.params?.changed && /* @__PURE__ */ import_react3.default.createElement("p", { className: "dsa-warn", style: { margin: "2px 0" } }, t("两次的参数不一样，结果不同可能先出在参数上。", "The two runs used different params.")), compare.same && /* @__PURE__ */ import_react3.default.createElement("p", { style: { margin: "2px 0" } }, t("结论、参数与每一步都对得上。", "Conclusion, params and every step match.")), compare.changed.map((row) => /* @__PURE__ */ import_react3.default.createElement("div", { className: "dsa-row", key: row.index, style: { padding: "2px 0" } }, /* @__PURE__ */ import_react3.default.createElement("span", { className: "dsa-mono" }, `${t("第", "No.")} ${row.index + 1} ${row.do} · ${CHANGED[row.state] ? t(...CHANGED[row.state]) : row.state} · ${row.left ?? "—"} → ${row.right ?? "—"} ms`, row.delta == null ? "" : ` (${row.delta > 0 ? "+" : ""}${row.delta})`)))),
     !history.length && /* @__PURE__ */ import_react3.default.createElement("p", null, t("本次会话还没有跑过用例。", "No case has run in this session yet.")),
-    history.map((row) => /* @__PURE__ */ import_react3.default.createElement("div", { className: "dsa-row", key: `${row.at}-${row.report?.name ?? row.file}`, style: { padding: "3px 0" } }, /* @__PURE__ */ import_react3.default.createElement("span", { className: "dsa-mono", style: { minWidth: 0, overflowWrap: "anywhere" } }, row.via === "queue" ? t("队列 · ", "Queue · ") : "", `${new Date(row.at).toLocaleTimeString()} · ${row.file} · `, t(...CONCLUSION[row.conclusion] ?? ["用例结束", "Case finished"]), ` ${row.passed}/${row.total}`), /* @__PURE__ */ import_react3.default.createElement("span", { className: "dsa-actions" }, row.report?.name && /* @__PURE__ */ import_react3.default.createElement("a", { href: `/api/android-studio/file?file=${encodeURIComponent(row.report.name)}&key=${encodeURIComponent(key)}`, download: row.report.name }, t("报告", "Report")), /* @__PURE__ */ import_react3.default.createElement("button", { disabled: !allowed || caseBusy, onClick: () => replayCase(row.file) }, t("回放", "Replay")))))
+    history.length > 0 && !shownHistory.length && /* @__PURE__ */ import_react3.default.createElement("p", null, t("没有符合筛选条件的运行。", "No run matches the filter.")),
+    shownHistory.map((row) => /* @__PURE__ */ import_react3.default.createElement("div", { className: "dsa-row", key: `${row.at}-${row.report?.name ?? row.file}`, style: { padding: "3px 0" } }, /* @__PURE__ */ import_react3.default.createElement("span", { className: "dsa-mono", style: { minWidth: 0, overflowWrap: "anywhere" } }, row.via === "queue" ? t("队列 · ", "Queue · ") : "", `${new Date(row.at).toLocaleTimeString()} · ${row.file} · `, t(...CONCLUSION[row.conclusion] ?? ["用例结束", "Case finished"]), ` ${row.passed}/${row.total}`), /* @__PURE__ */ import_react3.default.createElement("span", { className: "dsa-actions" }, row.report?.name && /* @__PURE__ */ import_react3.default.createElement("a", { href: `/api/android-studio/file?file=${encodeURIComponent(row.report.name)}&key=${encodeURIComponent(key)}`, download: row.report.name }, t("报告", "Report")), /* @__PURE__ */ import_react3.default.createElement("button", { disabled: !allowed || caseBusy, onClick: () => replayCase(row.file) }, t("回放", "Replay")))))
   ));
 }
 

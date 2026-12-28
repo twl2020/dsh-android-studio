@@ -813,6 +813,37 @@ test('V0.5 用例证据：截图进会话目录，报告可回取，取消不谎
     /请求格式不正确/)
 })
 
+test('V0.6 对比：两次运行的报告读回来逐步对账，参数按历史下标选', async () => {
+  const { studio } = previewStudio()
+  await mkdir(studio.cases, { recursive: true })
+  await writeFile(join(studio.cases, 'cmp.json'), JSON.stringify({
+    name: '对比用例', steps: [{ do: 'expect', kind: 'text', text: '保存成功', timeout: 1000 }],
+  }))
+  studio.adb.uiTree = async () => [{ text: '保存成功', desc: '', id: '', center: { x: 60, y: 40 } }]
+  await studio.execute({ op: 'caseRun', view: VIEW, key: 'key-1', sid: 'sid-1', file: 'cmp.json' })
+  // 第二次跑同样的用例，这回顾不上「保存成功」：应当只有一条 broke。
+  studio.adb.uiTree = async () => [{ text: '确定', desc: '', id: '', center: { x: 60, y: 40 } }]
+  await studio.execute({ op: 'caseRun', view: VIEW, key: 'key-1', sid: 'sid-1', file: 'cmp.json' })
+
+  const out = await studio.execute({ op: 'caseCompare', view: VIEW, key: 'key-1', sid: 'sid-1', from: '1', to: '0' })
+  assert.equal(out.compare.same, false)
+  assert.equal(out.compare.before.conclusion, 'passed')
+  assert.equal(out.compare.after.conclusion, 'failed')
+  assert.deepEqual(out.compare.changed.map(row => [row.index, row.state]), [[0, 'broke']])
+  assert.equal(out.compare.from.via, 'single')
+  assert.equal(studio.active.caseHistory.length, 2, '对比不改历史，只读')
+
+  // 越界、选同一次、报告被清理都要明确拒绝。
+  await assert.rejects(studio.execute({ op: 'caseCompare', view: VIEW, key: 'key-1', sid: 'sid-1', from: '1', to: '1' }), /同一次运行/)
+  await assert.rejects(studio.execute({ op: 'caseCompare', view: VIEW, key: 'key-1', sid: 'sid-1', from: '5', to: '0' }), /不在历史里/)
+  const gone = previewStudio()
+  gone.studio.active.caseHistory = [
+    { ...studio.active.caseHistory[0], report: { name: 'report-2000-01-01T00-00-00-000Z.json', size: 1 } },
+    { ...studio.active.caseHistory[1] },
+  ]
+  await assert.rejects(gone.studio.execute({ op: 'caseCompare', view: VIEW, key: 'key-1', sid: 'sid-1', from: '1', to: '0' }), /已经被清理/)
+})
+
 test('V0.6 断言：第一次 dump 就出现文字即通过，报告带断言与设备信息', async () => {
   const { studio } = previewStudio()
   studio.active.session.model = 'Pixel_8'
