@@ -933,6 +933,11 @@ function Snapshots({ t, a, run, poll, start }) {
             <button onClick={() => {
               if (savePng(imageRef.current)) setNote(t('已保存到浏览器下载目录。', 'Saved to your downloads.'))
             }}>{t('保存截图', 'Save snapshot')}</button>
+            <button
+              type="button"
+              title={t('打开手机上的应用详情页，把助手的省电策略改成「无限制」，否则切到别的应用后助手会被系统冻结、会话随之中断。', 'Opens the app details page on the phone. Set the assistant to unrestricted battery use, or the system freezes it when another app comes forward and the session drops.')}
+              onClick={() => run('powerSettings', { key, sid })}
+            >{t('省电设置', 'Battery settings')}</button>
             <button type="button" disabled={busy || recording || a.recording} onClick={record}>
               {recording || a.recording ? recordBusyLabel(t) : t(`录制 ${RECORD_SECONDS} 秒`, `Record ${RECORD_SECONDS}s`)}
             </button>

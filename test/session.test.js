@@ -61,6 +61,9 @@ function clocked(phase) {
     remember: async () => ({ id: 'd' }), onEnd: reason => reasons.push(reason), now: () => time,
   })
   session.phase = phase
+  // 授权会话的真实截止时间是 15 分钟租约；默认的 until 只是 60 秒同意窗口，
+  // 拿它当「会话还没到期」会让静默用例在 70 秒时被 expired 抢先结束。
+  if (phase === 'active') session.until = 900_000
   return { session, reasons, advance: ms => { time += ms } }
 }
 
@@ -72,11 +75,13 @@ test('会话在手机静默十秒后仍然存活', () => {
   assert.deepEqual(reasons, [])
 })
 
-test('手机静默三十秒后才判定失联', () => {
+test('手机冻结一分钟后仍然存活，五分钟才判定失联', () => {
   const { session, reasons, advance } = clocked('active')
-  advance(15_000)
+  // 实测 MIUI 冻结一次 65–71 秒，这条用例对齐真实量级。
+  advance(70_000)
   assert.equal(session.live(), true)
-  advance(16_000)
+  assert.equal(session.stalled, 70_000)
+  advance(240_000)
   assert.equal(session.live(), false)
   assert.deepEqual(reasons, ['lost'])
 })

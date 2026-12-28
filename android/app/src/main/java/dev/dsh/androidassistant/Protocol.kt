@@ -11,9 +11,9 @@ import java.util.UUID
 
 internal const val LIMIT = 4096
 internal const val HEARTBEAT = 2_000L
-// 手机在后台会被系统冻结几十秒（MIUI 尤其激进），这段时间收不到电脑端心跳。
-// 6 秒时冻结必然误判成断线；放宽到 30 秒，电脑端的静默判定与之对齐。
-internal const val TIMEOUT = 30_000L
+// 手机在后台会被系统冻结：实测一次 65–71 秒，进程整体不调度，心跳自然断。
+// 6 秒、30 秒都必然误判；容差要盖住整段冻结，所以放到 5 分钟，与电脑端一致。
+internal const val TIMEOUT = 300_000L
 internal const val APPROVAL = 60_000L
 internal const val TTL = 900L
 

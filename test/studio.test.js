@@ -189,6 +189,8 @@ function previewStudio({ png = 2400 /* height of a 1080×2400 frame */, scope = 
       return [{ text: '确定', desc: '', id: '', center: { x: 60, y: 40 }, bounds: { x: 10, y: 20, w: 100, h: 40 } }]
     },
     launch: async (device, pkg) => { calls.push({ device, action: 'launch', argv: [pkg] }) },
+    // 省电设置只负责把用户送到手机上那一页，本机不做任何判断。
+    powerSettings: async (device, pkg) => { calls.push({ device, action: 'powerSettings', argv: [pkg] }) },
     forceStop: async (device, pkg) => { calls.push({ device, action: 'stop', argv: [pkg] }) },
     uninstall: async (device, pkg) => { calls.push({ device, action: 'uninstall', argv: [pkg] }) },
     installApk: async (device, file) => { calls.push({ device, action: 'install', argv: [file] }) },
@@ -600,6 +602,14 @@ test('V0.5 设备信息：型号之外还给版本、电量与剩余存储', asy
   const out = await studio.execute({ op: 'health', view: VIEW, key: 'key-1', sid: 'sid-1' })
   assert.deepEqual(out.health, { release: '13', sdk: 33, battery: 64, totalMb: 1000, freeMb: 400 })
   assert.equal(calls.at(-1).action, 'health')
+})
+
+test('省电设置：把用户送到手机的应用详情页，本机不替他做决定', async () => {
+  const { studio, calls } = previewStudio()
+  const out = await studio.execute({ op: 'powerSettings', view: VIEW, key: 'key-1', sid: 'sid-1' })
+  assert.equal(calls.at(-1).action, 'powerSettings')
+  assert.deepEqual(calls.at(-1).argv, ['dev.dsh.androidassistant'])
+  assert.ok(Array.isArray(out.devices), '只回快照，不附加任何猜测')
 })
 
 test('V0.5 启动耗时：只测一次真实冷启动，实测值原样返回', async () => {

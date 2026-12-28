@@ -63,7 +63,7 @@ export function outcome(t, reason) {
     'stop-unconfirmed': ['本机已停止，未收到手机回执。请查看助手通知。', 'Stopped here. Check the phone; no receipt was received.'],
     denied: ['手机已拒绝，未获得本次许可。', 'The phone declined. No access was granted.'],
     forgotten: ['手机已解除绑定。请另行在系统无线调试中忘记电脑。', 'Phone pairing removed. Forget this computer separately in wireless debugging.'],
-    lost: ['助手失联，授权已撤销：电脑端 30 秒没有收到手机心跳。手机被系统冻结或休眠也会这样，可把「DSH 真机助手」的省电策略设为「无限制」并允许自启动，再在手机上重新开启会话。', 'Assistant disconnected, access revoked: no heartbeat from the phone for 30 s. A frozen or sleeping phone looks the same, so set the assistant\'s battery policy to unrestricted and allow autostart, then start a new session on the phone.'],
+    lost: ['助手失联，授权已撤销：电脑端 5 分钟没有收到手机心跳。手机被系统冻结或休眠也会这样——点面板上的「省电设置」，把助手的省电策略改成「无限制」并允许自启动，再在手机上重新开启会话。', 'Assistant disconnected, access revoked: no heartbeat from the phone for 5 minutes. A frozen or sleeping phone looks the same. Tap Battery settings in the panel, set the assistant to unrestricted and allow autostart, then start a new session on the phone.'],
     expired: ['等待或授权已到期，请在手机上重新开启会话。', 'Request or grant expired. Start a new session on the phone.'],
     storage: ['保存绑定失败，请检查 DSH 凭据服务。', 'Could not save the pairing. Check DSH credentials.'],
     protocol: ['安全校验未通过，连接已关闭。请检查两端版本。', 'Protocol check failed. Check both versions and reconnect.'],
