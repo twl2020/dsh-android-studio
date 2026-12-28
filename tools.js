@@ -271,14 +271,16 @@ export function androidTools(studio) {
     },
     {
       name: 'android_case',
-      description: '跑一份写在插件 cases/ 目录里的回归用例（JSON：name + steps，支持 launch/stop/wait/tap/long/swipe/text/key/node/screenshot），逐步执行并把 report.json 与截图证据写进会话文件目录；任何一步失败即停止并如实记录，结论是 passed / failed / blocked / cancelled 之一。不传 file 则列出可用用例。需要「操作控制」授权。',
+      description: '跑一份写在插件 cases/ 目录里的回归用例（JSON：name + steps，支持 launch/stop/wait/tap/long/swipe/text/key/node/screenshot/expect），逐步执行并把 report.json 与截图证据写进会话文件目录；任何一步失败即停止并如实记录，结论是 passed / failed / blocked / cancelled 之一。断言步骤写成 {"do":"expect","kind":"text|node|absent","text":"保存成功","timeout":3000}：等到含该文字的控件出现（text/node）或消失（absent）才算这一步通过，超时则用例失败并给出最后看到的界面片段。不传 file 则列出可用用例。需要「操作控制」授权。',
       parameters: schema({
         file: { type: 'string', description: 'cases/ 目录下的文件名，如 smoke.json。' },
       }, ['file']),
       output: {
         schema: { type: 'object', properties: {} },
         render: (args, value) => text(value.report
-          ? `${LABEL[value.report.conclusion] ?? '用例结束'}：${value.report.passed}/${value.report.total} 步\n${value.report.failure ?? ''}\n报告：${value.path}`
+          ? `${LABEL[value.report.conclusion] ?? '用例结束'}：${value.report.passed}/${value.report.total} 步`
+            + (value.report.assertions?.length ? `，断言 ${value.report.assertions.filter(row => row.ok).length}/${value.report.assertions.length}` : '')
+            + `\n${value.report.failure ?? ''}\n报告：${value.path}`
           : `可用用例：${(value.cases ?? []).join('、') || '（没有用例文件）'}`),
       },
       async execute({ file } = {}) {

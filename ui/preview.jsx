@@ -39,30 +39,40 @@ const KEYS = [['BACK', 'back', '返回', 'Back'], ['HOME', 'home', '主页', 'Ho
 // The bridge validates every coordinate as a string; toFixed returns one.
 const round = (value) => value.toFixed(4)
 
-// V0.6 用例库：面板里能编辑的就是这十种动作，字段与 lib/cases.js 的白名单
+// V0.6 用例库：面板里能编辑的就是这十一种动作，字段与 lib/cases.js 的白名单
 // 一一对应；保存时服务端再用 plan() 复核一遍，面板只是让人少打 JSON。
 const VERBS = [
   ['tap', '点击', 'Tap'], ['long', '长按', 'Long press'], ['swipe', '滑动', 'Swipe'],
   ['key', '按键', 'Key'], ['text', '输入文字', 'Text'], ['node', '按文字点击控件', 'Tap node'],
   ['launch', '启动应用', 'Launch'], ['stop', '停止应用', 'Stop app'],
   ['wait', '等待', 'Wait'], ['screenshot', '截图', 'Screenshot'],
+  ['expect', '断言', 'Assert'],
 ]
 const STEP_FIELDS = {
   launch: ['pkg'], stop: ['pkg'], wait: ['ms'], tap: ['x', 'y'], long: ['x', 'y'],
   swipe: ['x', 'y', 'toX', 'toY', 'ms'], text: ['text'], key: ['name'], node: ['text'], screenshot: ['as'],
+  expect: ['kind', 'text', 'timeout'],
 }
-const NUMBERS = new Set(['x', 'y', 'toX', 'toY', 'ms'])
+const NUMBERS = new Set(['x', 'y', 'toX', 'toY', 'ms', 'timeout'])
 const STEP_KEYS = ['HOME', 'BACK', 'RECENTS', 'ENTER']
+// 断言类型的三档语义：text/node 等它出现，absent 等它消失。
+const EXPECT_KINDS = [
+  ['text', '出现文字', 'Text appears'],
+  ['node', '存在节点', 'Node exists'],
+  ['absent', '消失', 'Disappears'],
+]
 const FIELD_LABELS = {
   x: ['X', 'X'], y: ['Y', 'Y'], toX: ['终点 X', 'To X'], toY: ['终点 Y', 'To Y'],
   ms: ['时长 ms', 'Duration ms'], pkg: ['应用包名', 'Package'],
   text: ['文字', 'Text'], name: ['按键', 'Key'], as: ['截图名', 'Shot name'],
+  kind: ['断言类型', 'Assert'], timeout: ['等待上限 ms', 'Timeout ms'],
 }
 const BLANK = {
   tap: { x: 540, y: 1200 }, long: { x: 540, y: 1200 },
   swipe: { x: 540, y: 1800, toX: 540, toY: 600, ms: 300 },
   key: { name: 'HOME' }, text: { text: '' }, node: { text: '' },
   launch: { pkg: '' }, stop: { pkg: '' }, wait: { ms: 500 }, screenshot: { as: 'step' },
+  expect: { kind: 'text', text: '', timeout: 3000 },
 }
 
 function blankStep(verb) {
@@ -76,7 +86,10 @@ function caseBody(draft) {
     steps: draft.steps.map((step) => {
       const out = { do: step.do }
       for (const field of STEP_FIELDS[step.do]) {
-        out[field] = NUMBERS.has(field) ? Number(step[field]) : step[field]
+        // 后端的 timeout 拒绝 0：清空输入框时回落默认值，而不是发个非法数字。
+        out[field] = field === 'timeout'
+          ? (Number(step[field]) || 3000)
+          : NUMBERS.has(field) ? Number(step[field]) : step[field]
       }
       return out
     }),
@@ -136,6 +149,21 @@ function Trend({ label, points, unit, format = value => value.toFixed(0) }) {
         {` ${unit} · ${rise >= 0 ? '+' : ''}${format(rise)}`}
       </p>
     </figure>
+  )
+}
+
+/** 报告里的断言汇总：失败最多列 3 条，多的用省略号，不让一行被日志撑爆。 */
+function AssertionSummary({ t, list }) {
+  if (!Array.isArray(list) || !list.length) return null
+  const passed = list.filter(item => item.ok).length
+  const failed = list.filter(item => !item.ok)
+  return (
+    <p className="dsa-record-result" role="status">
+      {t(`断言 ${passed}/${list.length}`, `Assertions ${passed}/${list.length}`)}
+      {failed.slice(0, 3).map(item => ` · ${t(`第 ${item.index + 1} 步：${item.error ?? '断言失败'}`,
+        `step ${item.index + 1}: ${item.error ?? 'assertion failed'}`)}`)}
+      {failed.length > 3 ? ' · …' : ''}
+    </p>
   )
 }
 
@@ -1080,22 +1108,25 @@ function Snapshots({ t, a, run, poll, start }) {
           <button disabled={!allowed || caseBusy} onClick={pullReport}>{t('查看上次报告', 'Last report')}</button>
         </div>
         {caseInfo && (
-          <p className="dsa-record-result" role="status">
-            {t(...(CONCLUSION[caseInfo.report.conclusion] ?? ['用例结束', 'Case finished']))}
-            {` · ${caseInfo.report.passed}/${caseInfo.report.total} `}{t('步', 'steps')}
-            {caseInfo.report.failure ? ` · ${caseInfo.report.failure}` : ''}
-            {' '}
-            <a href={`/api/android-studio/file?file=${encodeURIComponent(caseInfo.file.name)}&key=${encodeURIComponent(key)}`} download={caseInfo.file.name}>{t('下载报告', 'Download report')}</a>
-            {(caseInfo.report.evidence ?? []).map(item => (
-              <span key={item.file}>
-                {' · '}
-                <a
-                  href={`/api/android-studio/file?file=${encodeURIComponent(item.file)}&key=${encodeURIComponent(key)}`}
-                  download={item.file}
-                >{item.file}</a>
-              </span>
-            ))}
-          </p>
+          <>
+            <p className="dsa-record-result" role="status">
+              {t(...(CONCLUSION[caseInfo.report.conclusion] ?? ['用例结束', 'Case finished']))}
+              {` · ${caseInfo.report.passed}/${caseInfo.report.total} `}{t('步', 'steps')}
+              {caseInfo.report.failure ? ` · ${caseInfo.report.failure}` : ''}
+              {' '}
+              <a href={`/api/android-studio/file?file=${encodeURIComponent(caseInfo.file.name)}&key=${encodeURIComponent(key)}`} download={caseInfo.file.name}>{t('下载报告', 'Download report')}</a>
+              {(caseInfo.report.evidence ?? []).map(item => (
+                <span key={item.file}>
+                  {' · '}
+                  <a
+                    href={`/api/android-studio/file?file=${encodeURIComponent(item.file)}&key=${encodeURIComponent(key)}`}
+                    download={item.file}
+                  >{item.file}</a>
+                </span>
+              ))}
+            </p>
+            <AssertionSummary t={t} list={caseInfo.report.assertions} />
+          </>
         )}
         {caseError && <p className="dsa-warn" role="alert">{caseError}</p>}
         {lib && !lib.length && <p>{t('cases/ 目录里还没有用例，下面可以直接新建一份。', 'No case in cases/ yet. Create one below.')}</p>}
@@ -1149,6 +1180,14 @@ function Snapshots({ t, a, run, poll, start }) {
                         >
                           {STEP_KEYS.map(key => <option key={key} value={key}>{key}</option>)}
                         </select>
+                      ) : step.do === 'expect' && field === 'kind' ? (
+                        <select
+                          value={step.kind}
+                          disabled={!allowed || libBusy}
+                          onChange={(event) => editStep(index, { kind: event.target.value })}
+                        >
+                          {EXPECT_KINDS.map(([kind, zh, en]) => <option key={kind} value={kind}>{t(zh, en)}</option>)}
+                        </select>
                       ) : (
                         <input
                           value={step[field]}
@@ -1179,8 +1218,8 @@ function Snapshots({ t, a, run, poll, start }) {
               </button>
               <button className="dsa-danger" disabled={!allowed || libBusy} onClick={deleteCase}>{t('删除用例', 'Delete case')}</button>
             </div>
-            <p className="dsa-record-hint">{t('保存前服务端会再校验一遍：1–40 步，坐标 0–20000，文字最长 200 字。',
-              'The bridge re-validates before writing: 1–40 steps, coordinates 0–20000, text up to 200 characters.')}</p>
+            <p className="dsa-record-hint">{t('保存前服务端会再校验一遍：1–40 步，坐标 0–20000，文字最长 200 字，断言等待上限 200–15000 ms。',
+              'The bridge re-validates before writing: 1–40 steps, coordinates 0–20000, text up to 200 characters, assertion timeout 200–15000 ms.')}</p>
           </>
         ) : (
           <p>{t('展开本区块会读一次 case 清单，选中的用例可以直接改。',

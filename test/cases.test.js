@@ -130,3 +130,71 @@ test('V0.5 用例：截图证据进报告，取消时剩余步骤 skipped', asyn
   assert.equal(aborted.conclusion, 'cancelled')
   assert.deepEqual(aborted.steps.map(row => row.skipped), [true, true])
 })
+
+test('V0.6 断言：三种 kind 被规范化，timeout 缺省为 3000ms', () => {
+  const built = plan({ name: '断言', steps: [
+    { do: 'expect', kind: 'text', text: '保存成功' },
+    { do: 'expect', kind: 'node', text: '登录', timeout: 800 },
+    { do: 'expect', kind: 'absent', text: '加载中' },
+    { do: 'expect', text: '默认文本断言' },
+  ] })
+  assert.deepEqual(built.steps, [
+    { do: 'expect', kind: 'text', text: '保存成功', ms: 3000 },
+    { do: 'expect', kind: 'node', text: '登录', ms: 800 },
+    { do: 'expect', kind: 'absent', text: '加载中', ms: 3000 },
+    { do: 'expect', kind: 'text', text: '默认文本断言', ms: 3000 },
+  ])
+})
+
+test('V0.6 断言：坏输入一律给可读原因', () => {
+  assert.throws(() => plan({ name: 'x', steps: [{ do: 'expect', kind: 'color', text: 'a' }] }), /kind 只支持 text、node、absent/)
+  assert.throws(() => plan({ name: 'x', steps: [{ do: 'expect', text: '   ' }] }), /1–60 个字符/)
+  assert.throws(() => plan({ name: 'x', steps: [{ do: 'expect', text: 'a'.repeat(61) }] }), /1–60 个字符/)
+  // 断言轮询太短会误报，太长的 timeout 又会拖住整份用例。
+  assert.throws(() => plan({ name: 'x', steps: [{ do: 'expect', text: 'a', timeout: 100 }] }), /200–15000/)
+  assert.throws(() => plan({ name: 'x', steps: [{ do: 'expect', text: 'a', timeout: 20000 }] }), /15000/)
+  assert.throws(() => plan({ name: 'x', steps: [{ do: 'expect', text: 'a', timeout: 3000.5 }] }), /整数/)
+  assert.throws(() => plan({ name: 'x', steps: [{ do: 'expect', text: 'a', x: 1 }] }), /不支持字段 x/)
+})
+
+test('V0.6 断言：结果单列进 report.assertions', async () => {
+  let clock = 0
+  const report = await run(plan({ name: '断言通过', steps: [{ do: 'expect', kind: 'text', text: '保存成功' }] }), {
+    now: () => (clock += 10),
+    act: async () => ({ note: '文本出现了', expect: { kind: 'text', text: '保存成功' } }),
+  })
+  assert.equal(report.ok, true)
+  assert.equal(report.assertions.length, 1)
+  assert.equal(report.assertions[0].index, 0)
+  assert.equal(report.assertions[0].kind, 'text')
+  assert.equal(report.assertions[0].text, '保存成功')
+  assert.equal(report.assertions[0].ok, true)
+  assert.equal(typeof report.assertions[0].ms, 'number')
+  assert.equal(report.assertions[0].error, undefined)
+  assert.deepEqual(report.steps[0].expect, { kind: 'text', text: '保存成功' })
+})
+
+test('V0.6 断言：断言不成立时 ok 为 false 且带 error', async () => {
+  const report = await run(plan({ name: '断言失败', steps: [{ do: 'expect', kind: 'node', text: '登录' }] }), {
+    act: async () => { throw new Error('等待 3000ms 仍未出现文本「登录」。') },
+  })
+  assert.equal(report.ok, false)
+  assert.equal(report.assertions.length, 1)
+  assert.equal(report.assertions[0].ok, false)
+  assert.equal(report.assertions[0].kind, 'node')
+  assert.equal(report.assertions[0].text, '登录')
+  assert.match(report.assertions[0].error, /登录/)
+})
+
+test('V0.6 断言：没有断言时 assertions 为空数组', async () => {
+  const report = await run(plan(base()), { act: async () => 'ok' })
+  assert.deepEqual(report.assertions, [])
+})
+
+test('V0.6 断言：meta.device 存在才写进报告', async () => {
+  const withDevice = await run(plan(base()), { act: async () => 'ok', meta: { device: 'Pixel 8' } })
+  assert.equal(withDevice.device, 'Pixel 8')
+
+  const withoutDevice = await run(plan(base()), { act: async () => 'ok' })
+  assert.equal('device' in withoutDevice, false)
+})

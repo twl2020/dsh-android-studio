@@ -668,6 +668,62 @@ test('V0.5 用例证据：截图进会话目录，报告可回取，取消不谎
     /请求格式不正确/)
 })
 
+test('V0.6 断言：第一次 dump 就出现文字即通过，报告带断言与设备信息', async () => {
+  const { studio } = previewStudio()
+  studio.active.session.model = 'Pixel_8'
+  await mkdir(studio.cases, { recursive: true })
+  await writeFile(join(studio.cases, 'expect.json'), JSON.stringify({
+    name: '保存断言', steps: [{ do: 'expect', kind: 'text', text: '保存成功', timeout: 1000 }],
+  }))
+  studio.adb.uiTree = async () => [{ text: '保存成功', desc: '', id: '', center: { x: 60, y: 40 } }]
+
+  const out = await studio.execute({ op: 'caseRun', view: VIEW, key: 'key-1', sid: 'sid-1', file: 'expect.json' })
+  assert.equal(out.report.conclusion, 'passed')
+  assert.equal(out.report.assertions.length, 1)
+  assert.equal(out.report.assertions[0].ok, true)
+  assert.deepEqual(out.report.assertions[0].kind, 'text')
+  assert.match(out.report.steps[0].note, /断言成立：出现「保存成功」/)
+  assert.deepEqual(out.report.device, { serial: SERIAL, model: 'Pixel_8' })
+})
+
+test('V0.6 断言：文字一直不出现报 failed，而不是 blocked', async () => {
+  const { studio } = previewStudio()
+  await mkdir(studio.cases, { recursive: true })
+  await writeFile(join(studio.cases, 'expect.json'), JSON.stringify({
+    name: '失败断言', steps: [{ do: 'expect', kind: 'node', text: '保存成功', timeout: 200 }],
+  }))
+  studio.adb.uiTree = async () => [{ text: '确定', desc: '', id: '', center: { x: 60, y: 40 } }]
+
+  const out = await studio.execute({ op: 'caseRun', view: VIEW, key: 'key-1', sid: 'sid-1', file: 'expect.json' })
+  assert.equal(out.report.conclusion, 'failed')
+  assert.equal(out.report.assertions[0].ok, false)
+  assert.match(out.report.failure, /断言失败：0\.2 秒内没有出现「保存成功」/)
+  // cases.js 把含「超时」的失败当阻塞，断言不成立必须走 failed。
+  assert.doesNotMatch(out.report.failure, /超时/)
+})
+
+test('V0.6 断言：absent 先出现后消失即通过，轮询到消失为止', async () => {
+  const { studio } = previewStudio()
+  await mkdir(studio.cases, { recursive: true })
+  await writeFile(join(studio.cases, 'expect.json'), JSON.stringify({
+    name: '消失断言', steps: [{ do: 'expect', kind: 'absent', text: '正在加载', timeout: 1000 }],
+  }))
+  let dumps = 0
+  studio.adb.uiTree = async () => {
+    dumps += 1
+    return dumps === 1
+      ? [{ text: '正在加载', desc: '', id: '', center: { x: 60, y: 40 } }]
+      : [{ text: '完成', desc: '', id: '', center: { x: 60, y: 40 } }]
+  }
+
+  const out = await studio.execute({ op: 'caseRun', view: VIEW, key: 'key-1', sid: 'sid-1', file: 'expect.json' })
+  assert.equal(out.report.conclusion, 'passed')
+  assert.equal(out.report.assertions[0].kind, 'absent')
+  assert.equal(out.report.assertions[0].ok, true)
+  assert.match(out.report.steps[0].note, /断言成立：消失「正在加载」/)
+  assert.ok(dumps >= 2, '第一次 dump 还在，靠轮询等它消失')
+})
+
 test('V0.6 用例库：写盘前按 plan() 校验，读回是规范形态，删除后从清单消失', async () => {
   const { studio } = previewStudio()
   const base = { view: VIEW, key: 'key-1', sid: 'sid-1' }

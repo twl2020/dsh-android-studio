@@ -751,7 +751,8 @@ var VERBS = [
   ["launch", "启动应用", "Launch"],
   ["stop", "停止应用", "Stop app"],
   ["wait", "等待", "Wait"],
-  ["screenshot", "截图", "Screenshot"]
+  ["screenshot", "截图", "Screenshot"],
+  ["expect", "断言", "Assert"]
 ];
 var STEP_FIELDS = {
   launch: ["pkg"],
@@ -763,10 +764,16 @@ var STEP_FIELDS = {
   text: ["text"],
   key: ["name"],
   node: ["text"],
-  screenshot: ["as"]
+  screenshot: ["as"],
+  expect: ["kind", "text", "timeout"]
 };
-var NUMBERS = /* @__PURE__ */ new Set(["x", "y", "toX", "toY", "ms"]);
+var NUMBERS = /* @__PURE__ */ new Set(["x", "y", "toX", "toY", "ms", "timeout"]);
 var STEP_KEYS = ["HOME", "BACK", "RECENTS", "ENTER"];
+var EXPECT_KINDS = [
+  ["text", "出现文字", "Text appears"],
+  ["node", "存在节点", "Node exists"],
+  ["absent", "消失", "Disappears"]
+];
 var FIELD_LABELS = {
   x: ["X", "X"],
   y: ["Y", "Y"],
@@ -776,7 +783,9 @@ var FIELD_LABELS = {
   pkg: ["应用包名", "Package"],
   text: ["文字", "Text"],
   name: ["按键", "Key"],
-  as: ["截图名", "Shot name"]
+  as: ["截图名", "Shot name"],
+  kind: ["断言类型", "Assert"],
+  timeout: ["等待上限 ms", "Timeout ms"]
 };
 var BLANK = {
   tap: { x: 540, y: 1200 },
@@ -788,7 +797,8 @@ var BLANK = {
   launch: { pkg: "" },
   stop: { pkg: "" },
   wait: { ms: 500 },
-  screenshot: { as: "step" }
+  screenshot: { as: "step" },
+  expect: { kind: "text", text: "", timeout: 3e3 }
 };
 function blankStep(verb) {
   return { do: verb, ...BLANK[verb] };
@@ -799,7 +809,7 @@ function caseBody(draft) {
     steps: draft.steps.map((step) => {
       const out = { do: step.do };
       for (const field of STEP_FIELDS[step.do]) {
-        out[field] = NUMBERS.has(field) ? Number(step[field]) : step[field];
+        out[field] = field === "timeout" ? Number(step[field]) || 3e3 : NUMBERS.has(field) ? Number(step[field]) : step[field];
       }
       return out;
     })
@@ -840,6 +850,15 @@ function Trend({ label, points, unit, format = (value) => value.toFixed(0) }) {
     /* @__PURE__ */ import_react3.default.createElement("path", { d: line, fill: "none", stroke: "currentColor", strokeWidth: "1.6", strokeLinejoin: "round", strokeLinecap: "round" }),
     points.map((point2, index) => /* @__PURE__ */ import_react3.default.createElement("circle", { key: point2.at ?? index, cx: x(index), cy: y(point2.value), r: index === values.length - 1 ? 2.6 : 1.6 }))
   ), /* @__PURE__ */ import_react3.default.createElement("p", { className: "dsa-mono" }, values.map(format).join(" → "), ` ${unit} · ${rise >= 0 ? "+" : ""}${format(rise)}`));
+}
+function AssertionSummary({ t, list }) {
+  if (!Array.isArray(list) || !list.length) return null;
+  const passed = list.filter((item) => item.ok).length;
+  const failed = list.filter((item) => !item.ok);
+  return /* @__PURE__ */ import_react3.default.createElement("p", { className: "dsa-record-result", role: "status" }, t(`断言 ${passed}/${list.length}`, `Assertions ${passed}/${list.length}`), failed.slice(0, 3).map((item) => ` · ${t(
+    `第 ${item.index + 1} 步：${item.error ?? "断言失败"}`,
+    `step ${item.index + 1}: ${item.error ?? "assertion failed"}`
+  )}`), failed.length > 3 ? " · …" : "");
 }
 function Preview({ t, a, run, poll }) {
   const [video, setVideo] = (0, import_react3.useState)(false);
@@ -1542,14 +1561,14 @@ function Snapshots({ t, a, run, poll, start }) {
       },
       (lib ?? []).map((name) => /* @__PURE__ */ import_react3.default.createElement("option", { key: name, value: name }, name))
     )), /* @__PURE__ */ import_react3.default.createElement("button", { disabled: !allowed || caseBusy || !caseWanted, onClick: () => runCase() }, caseBusy ? t("执行中…", "Running…") : t("运行用例", "Run case")), caseBusy && /* @__PURE__ */ import_react3.default.createElement("button", { className: "dsa-danger", onClick: cancelCase }, t("取消", "Cancel")), /* @__PURE__ */ import_react3.default.createElement("button", { disabled: !allowed || caseBusy || libBusy, onClick: loadLib }, t("刷新清单", "Reload list")), /* @__PURE__ */ import_react3.default.createElement("button", { disabled: !allowed || caseBusy, onClick: pullReport }, t("查看上次报告", "Last report"))),
-    caseInfo && /* @__PURE__ */ import_react3.default.createElement("p", { className: "dsa-record-result", role: "status" }, t(...CONCLUSION[caseInfo.report.conclusion] ?? ["用例结束", "Case finished"]), ` · ${caseInfo.report.passed}/${caseInfo.report.total} `, t("步", "steps"), caseInfo.report.failure ? ` · ${caseInfo.report.failure}` : "", " ", /* @__PURE__ */ import_react3.default.createElement("a", { href: `/api/android-studio/file?file=${encodeURIComponent(caseInfo.file.name)}&key=${encodeURIComponent(key)}`, download: caseInfo.file.name }, t("下载报告", "Download report")), (caseInfo.report.evidence ?? []).map((item) => /* @__PURE__ */ import_react3.default.createElement("span", { key: item.file }, " · ", /* @__PURE__ */ import_react3.default.createElement(
+    caseInfo && /* @__PURE__ */ import_react3.default.createElement(import_react3.default.Fragment, null, /* @__PURE__ */ import_react3.default.createElement("p", { className: "dsa-record-result", role: "status" }, t(...CONCLUSION[caseInfo.report.conclusion] ?? ["用例结束", "Case finished"]), ` · ${caseInfo.report.passed}/${caseInfo.report.total} `, t("步", "steps"), caseInfo.report.failure ? ` · ${caseInfo.report.failure}` : "", " ", /* @__PURE__ */ import_react3.default.createElement("a", { href: `/api/android-studio/file?file=${encodeURIComponent(caseInfo.file.name)}&key=${encodeURIComponent(key)}`, download: caseInfo.file.name }, t("下载报告", "Download report")), (caseInfo.report.evidence ?? []).map((item) => /* @__PURE__ */ import_react3.default.createElement("span", { key: item.file }, " · ", /* @__PURE__ */ import_react3.default.createElement(
       "a",
       {
         href: `/api/android-studio/file?file=${encodeURIComponent(item.file)}&key=${encodeURIComponent(key)}`,
         download: item.file
       },
       item.file
-    )))),
+    )))), /* @__PURE__ */ import_react3.default.createElement(AssertionSummary, { t, list: caseInfo.report.assertions })),
     caseError && /* @__PURE__ */ import_react3.default.createElement("p", { className: "dsa-warn", role: "alert" }, caseError),
     lib && !lib.length && /* @__PURE__ */ import_react3.default.createElement("p", null, t("cases/ 目录里还没有用例，下面可以直接新建一份。", "No case in cases/ yet. Create one below.")),
     /* @__PURE__ */ import_react3.default.createElement("h4", { style: { margin: "12px 0 0" } }, t("编辑用例", "Edit case")),
@@ -1590,6 +1609,14 @@ function Snapshots({ t, a, run, poll, start }) {
         onChange: (event) => editStep(index, { name: event.target.value })
       },
       STEP_KEYS.map((key2) => /* @__PURE__ */ import_react3.default.createElement("option", { key: key2, value: key2 }, key2))
+    ) : step.do === "expect" && field === "kind" ? /* @__PURE__ */ import_react3.default.createElement(
+      "select",
+      {
+        value: step.kind,
+        disabled: !allowed || libBusy,
+        onChange: (event) => editStep(index, { kind: event.target.value })
+      },
+      EXPECT_KINDS.map(([kind, zh, en]) => /* @__PURE__ */ import_react3.default.createElement("option", { key: kind, value: kind }, t(zh, en)))
     ) : /* @__PURE__ */ import_react3.default.createElement(
       "input",
       {
@@ -1612,8 +1639,8 @@ function Snapshots({ t, a, run, poll, start }) {
       },
       "×"
     )))), /* @__PURE__ */ import_react3.default.createElement("div", { className: "dsa-actions", style: { marginTop: 8 } }, /* @__PURE__ */ import_react3.default.createElement("button", { disabled: !allowed || libBusy || draft.steps.length >= 40, onClick: addStep }, t("添加一步", "Add step")), /* @__PURE__ */ import_react3.default.createElement("button", { className: "dsa-primary", disabled: !allowed || libBusy, onClick: saveCase }, libBusy ? t("保存中…", "Saving…") : t("保存用例", "Save case")), /* @__PURE__ */ import_react3.default.createElement("button", { className: "dsa-danger", disabled: !allowed || libBusy, onClick: deleteCase }, t("删除用例", "Delete case"))), /* @__PURE__ */ import_react3.default.createElement("p", { className: "dsa-record-hint" }, t(
-      "保存前服务端会再校验一遍：1–40 步，坐标 0–20000，文字最长 200 字。",
-      "The bridge re-validates before writing: 1–40 steps, coordinates 0–20000, text up to 200 characters."
+      "保存前服务端会再校验一遍：1–40 步，坐标 0–20000，文字最长 200 字，断言等待上限 200–15000 ms。",
+      "The bridge re-validates before writing: 1–40 steps, coordinates 0–20000, text up to 200 characters, assertion timeout 200–15000 ms."
     ))) : /* @__PURE__ */ import_react3.default.createElement("p", null, t(
       "展开本区块会读一次 case 清单，选中的用例可以直接改。",
       "Opening this block loads the case list and opens the selected case."
