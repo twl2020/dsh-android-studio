@@ -1153,3 +1153,34 @@ test('V0.6 探索：走到支付页就停下，不自动确认，截图交还人
   assert.equal(ok.report.explore.halted, null)
   assert.equal(ok.report.passed, 3)
 })
+
+test('V1.0 切换：两个会话并存，switch 只换聚焦，陌生 sid 被拒', async () => {
+  const studio = makeStudio()
+  const a = fakeEntry('key-1')
+  a.session.sid = 'sid-a'
+  a.session.snapshot = () => ({ phase: 'active', scope: 'control', remaining: 300 })
+  const b = fakeEntry('key-1')
+  b.session.sid = 'sid-b'
+  b.session.snapshot = () => ({ phase: 'waiting', scope: 'preview', remaining: 60 })
+  studio.sessions.set('sid-a', a)
+  studio.sessions.set('sid-b', b)
+  studio.active = a
+
+  const two = studio.snapshot(VIEW)
+  assert.equal(two.tabs.length, 2, '两个会话都在标签里')
+  assert.deepEqual(two.tabs.map(tab => [tab.sid, tab.focused]), [['sid-a', true], ['sid-b', false]])
+
+  const switched = await studio.execute({ op: 'switch', view: VIEW, key: 'key-1', sid: 'sid-b' })
+  assert.equal(studio.active, b, '聚焦换到 b')
+  assert.equal(switched.tabs.find(tab => tab.sid === 'sid-b').focused, true)
+
+  await assert.rejects(studio.execute({ op: 'switch', view: VIEW, key: 'key-1', sid: 'sid-陌生' }), /没有这个设备会话/)
+  await assert.rejects(studio.execute({ op: 'switch', view: VIEW, key: 'key-2', sid: 'sid-b' }), /没有这个设备会话/)
+
+  // 切回 a，再让 b 在后台自己断掉：只收它自己，不动当前聚焦的那个。
+  await studio.execute({ op: 'switch', view: VIEW, key: 'key-1', sid: 'sid-a' })
+  studio.end(b, 'denied')
+  assert.equal(studio.sessions.has('sid-b'), false, '结束的会话从表里消失')
+  assert.equal(studio.active, a, '聚焦不受后台会话结束影响')
+  assert.equal(studio.snapshot(VIEW).active.phase, 'active')
+})
