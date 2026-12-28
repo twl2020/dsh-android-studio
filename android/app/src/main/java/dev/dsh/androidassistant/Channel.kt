@@ -1,6 +1,7 @@
 package dev.dsh.androidassistant
 
 import android.os.Build
+import android.util.Log
 import android.os.SystemClock.elapsedRealtime
 import java.net.InetAddress
 import java.util.concurrent.ArrayBlockingQueue
@@ -9,6 +10,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.SSLServerSocket
 import javax.net.ssl.SSLSocket
 import kotlin.concurrent.thread
+
+private const val TAG = "DshAssistant"
 
 /** Single use. Socket I/O never blocks consent, revocation or heartbeat deadlines. */
 internal class Channel(
@@ -71,8 +74,14 @@ internal class Channel(
         var protocol: Protocol? = null
         var deadline = elapsedRealtime() + 15_000
         thread(name = "dsh-transport") { transport() }
+        var lastLoop = elapsedRealtime()
         while (!cancelled.get()) {
             val now = elapsedRealtime()
+            // 这一轮比预期晚了很多，就说明进程刚刚被系统挂起过：记进 logcat，
+            // 之后排查「为什么会话断了」时才有手机侧的时间线。
+            val late = now - lastLoop
+            if (late > 3_000) Log.i(TAG, "transport stalled ${late}ms")
+            lastLoop = now
             val stop = urgent
             if (stop != null) {
                 if (protocol == null) {

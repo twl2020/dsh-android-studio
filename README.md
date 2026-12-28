@@ -98,11 +98,11 @@ npm run build     # 重新打包 client.js
 
 | 项 | 值 |
 |---|---|
-| 文件 | `apk/DSH-Android-Assistant-0.2.0-test.apk` |
+| 文件 | `apk/DSH-Android-Assistant-0.2.1-test.apk` |
 | 包名 | `dev.dsh.androidassistant` |
-| 版本 | 0.2.0（versionCode 2） |
+| 版本 | 0.2.1（versionCode 3） |
 | 大小 | 16848714 B |
-| SHA-256 | `2a57be9f54fd08efe8da4cb5863ef8036ef017256df3eaa61370005a79ff64f1` |
+| SHA-256 | `f0726b2bcbb3f497b7452b04a35517fa71eff8565ab6159ab21a8d5b6856db4b` |
 | 签名证书指纹 | `61e364e7ebcc57bfb0a15ce0bda57aed7aee39eb42c1caad997001a55adf40d8` |
 | 签名方案 | v3；minSdk 30 / targetSdk 35；**非** debuggable |
 
@@ -116,6 +116,7 @@ npm run build     # 重新打包 client.js
 
 - 安装/卸载在 MIUI 上可能弹出系统确认，工具与面板都会等待系统结果；被系统取消时返回明确错误，不重试。
 - 模型工具要求面板中存在已授权会话；面板关闭或授权过期后工具会明确报错，不会自行重连。
+- 打开别的应用后助手进程可能被系统整体冻结（MIUI/HyperOS 尤其激进），冻结期间它连心跳都发不出来，会话会按失联处理。0.2.1 起两端把静默容差从 6 秒放宽到 30 秒，授权生效时还会自动把助手加入省电白名单并提到 active 桶；仍建议在系统设置里把「DSH 真机助手」的省电策略设为「无限制」、允许自启动并锁定后台，否则长时间停在别的应用里依旧会断。
 ## 8. 真机验收清单（V0.1 · 实测进行中）
 
 用一台指定测试机（记录品牌/型号/Android 版本/厂商系统/无线调试可用性），固定电脑配置、浏览器、网络。逐项执行并把结果记入「实测」列；**任何一次越权/串设备/重复确认生效都阻止发布**。对应规格第 8.1 节。
@@ -372,6 +373,21 @@ npm run build     # 重新打包 client.js
 **离线验证**：`test/risk.test.js`（四类命中、普通界面与纯资源 id 不误伤）与 `test/studio.test.js` 的端到端（走到「确认支付」停下并截图、低风险路径跑完 `passed`、历史记 `via: 'explore'`）。
 
 **真机需确认**：风险词表是否够用（不同 App 的支付/删除文案差异大）、命中后交还人工的手感、探索路径本身是否需要更聪明的策略（现在只是按用例步骤走）。
+
+### 8.15 V0.2a 会话保活（0.2.1，2026-12-28 真机定位）
+
+**现象**：建立会话后打开别的应用（实测「红果短剧」`com.phoenix.read`），几秒内会话中止，账本记 `lost`。
+
+**取证**：会话日志里 `heartbeat gap 6010ms` → `session end reason=lost beat-gap=6012ms`；同时逐秒采样助手进程的 `/proc/<pid>/stat`，切到重应用后 utime/stime 连续 20 秒不涨——进程被系统整体挂起，连心跳线程都停摆，不是断网也不是用户操作。
+
+**改动**：
+
+1. 两端静默容差 6 秒 → 30 秒：Host 侧 `lib/session.js` 新增独立的 `SILENCE`（`DEAD` 仍用于请求/停止确认），手机侧 `Protocol.kt` 的 `TIMEOUT` 改为 `30_000L`。
+2. Host 侧只观测不误杀：静默超过一个心跳周期记 `[dsa] heartbeat stalled <ms>`，恢复记 `heartbeat resumed after <ms>`，到 30 秒才结束会话；日志行统一带 ISO 时间戳，方便和 logcat 对齐。
+3. 授权生效时自动降干扰：`Adb.power()` 依次执行 `dumpsys deviceidle whitelist +<包名>` 与 `am set-standby-bucket <包名> active`，失败只记 `[dsa] power guard partial`，不影响会话。
+4. 手机侧加 `Log.i("DshAssistant", "transport stalled <ms>")`：以后再遇到冻结，logcat 里有手机侧的时间线。
+
+**真机需确认**：白名单是否真的挡住 MIUI 冻结（`dumpsys deviceidle whitelist` 应出现助手、`am get-standby-bucket` 应为 5/10）、打开重应用停留 1 分钟会话是否存活、切回后投屏与取帧是否自动恢复。
 
 ## 9. 依赖与许可
 

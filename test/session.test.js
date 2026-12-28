@@ -48,3 +48,35 @@ test('unknown requests and mismatched phone grants fail closed', () => {
     assert.equal(session.grant, undefined)
   }
 })
+
+// 手机被系统挂起时会连着几十秒发不出心跳；这段时间不能判失联，等它醒来。
+function clocked(phase) {
+  let time = 0
+  const socket = new EventEmitter()
+  socket.write = () => true
+  socket.destroy = () => {}
+  const reasons = []
+  const session = new Session({
+    socket, hostPin: 'p', pin: 'a'.repeat(64), host: 'DSH', known: true,
+    remember: async () => ({ id: 'd' }), onEnd: reason => reasons.push(reason), now: () => time,
+  })
+  session.phase = phase
+  return { session, reasons, advance: ms => { time += ms } }
+}
+
+test('会话在手机静默十秒后仍然存活', () => {
+  const { session, reasons, advance } = clocked('active')
+  advance(10_000)
+  assert.equal(session.live(), true)
+  assert.equal(session.stalled, 10_000, '静默超过一个心跳周期应记下 stalled')
+  assert.deepEqual(reasons, [])
+})
+
+test('手机静默三十秒后才判定失联', () => {
+  const { session, reasons, advance } = clocked('active')
+  advance(15_000)
+  assert.equal(session.live(), true)
+  advance(16_000)
+  assert.equal(session.live(), false)
+  assert.deepEqual(reasons, ['lost'])
+})
