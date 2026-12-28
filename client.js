@@ -1200,6 +1200,7 @@ function Snapshots({ t, a, run, poll, start }) {
       const last = value.queue.results[value.queue.results.length - 1];
       if (last) setCaseWanted(last.file);
       loadHistory();
+      pullReport();
     } catch (error) {
       if (live.current) setCaseError(error.message);
     } finally {
@@ -1700,7 +1701,7 @@ function Snapshots({ t, a, run, poll, start }) {
     libError && /* @__PURE__ */ import_react3.default.createElement("p", { className: "dsa-warn", role: "alert" }, libError),
     /* @__PURE__ */ import_react3.default.createElement("h4", { style: { margin: "12px 0 0" } }, t("运行历史 · 回放", "Run history · replay")),
     !history.length && /* @__PURE__ */ import_react3.default.createElement("p", null, t("本次会话还没有跑过用例。", "No case has run in this session yet.")),
-    history.map((row) => /* @__PURE__ */ import_react3.default.createElement("div", { className: "dsa-row", key: `${row.at}-${row.report?.name ?? row.file}`, style: { padding: "3px 0" } }, /* @__PURE__ */ import_react3.default.createElement("span", { className: "dsa-mono", style: { minWidth: 0, overflowWrap: "anywhere" } }, `${new Date(row.at).toLocaleTimeString()} · ${row.file} · `, t(...CONCLUSION[row.conclusion] ?? ["用例结束", "Case finished"]), ` ${row.passed}/${row.total}`), /* @__PURE__ */ import_react3.default.createElement("span", { className: "dsa-actions" }, row.report?.name && /* @__PURE__ */ import_react3.default.createElement("a", { href: `/api/android-studio/file?file=${encodeURIComponent(row.report.name)}&key=${encodeURIComponent(key)}`, download: row.report.name }, t("报告", "Report")), /* @__PURE__ */ import_react3.default.createElement("button", { disabled: !allowed || caseBusy, onClick: () => replayCase(row.file) }, t("回放", "Replay")))))
+    history.map((row) => /* @__PURE__ */ import_react3.default.createElement("div", { className: "dsa-row", key: `${row.at}-${row.report?.name ?? row.file}`, style: { padding: "3px 0" } }, /* @__PURE__ */ import_react3.default.createElement("span", { className: "dsa-mono", style: { minWidth: 0, overflowWrap: "anywhere" } }, row.via === "queue" ? t("队列 · ", "Queue · ") : "", `${new Date(row.at).toLocaleTimeString()} · ${row.file} · `, t(...CONCLUSION[row.conclusion] ?? ["用例结束", "Case finished"]), ` ${row.passed}/${row.total}`), /* @__PURE__ */ import_react3.default.createElement("span", { className: "dsa-actions" }, row.report?.name && /* @__PURE__ */ import_react3.default.createElement("a", { href: `/api/android-studio/file?file=${encodeURIComponent(row.report.name)}&key=${encodeURIComponent(key)}`, download: row.report.name }, t("报告", "Report")), /* @__PURE__ */ import_react3.default.createElement("button", { disabled: !allowed || caseBusy, onClick: () => replayCase(row.file) }, t("回放", "Replay")))))
   ));
 }
 

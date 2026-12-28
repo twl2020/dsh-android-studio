@@ -878,7 +878,13 @@ test('V0.6 队列：按文件名顺序跑，第一份不通过就停下，没跑
     ['b-fail.json', 'failed'],
     ['a-pass.json', 'passed'],
   ])
+  // 队列跑的条目要标出来源，否则历史里三条长得一模一样，分不清谁跑的。
+  assert.deepEqual(hist.history.map(row => row.via), ['queue', 'queue'])
   assert.ok(hist.history.every(row => row.report?.name), '历史条目要带报告名，回放才能下载')
+  // 「查看上次报告」要指队列最后那一份，而不是队列之前单跑留下的旧报告。
+  const last = await studio.execute({ op: 'caseReport', view: VIEW, key: 'key-1', sid: 'sid-1' })
+  assert.equal(last.report.conclusion, 'failed')
+  assert.equal(last.file.name, out.queue.results[1].report)
   // 全部通过时队列结论是 passed。
   await studio.execute({ op: 'caseDelete', view: VIEW, key: 'key-1', sid: 'sid-1', file: 'b-fail.json' })
   await studio.execute({ op: 'caseDelete', view: VIEW, key: 'key-1', sid: 'sid-1', file: 'c-after.json' })

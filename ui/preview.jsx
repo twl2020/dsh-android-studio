@@ -534,6 +534,8 @@ function Snapshots({ t, a, run, poll, start }) {
       if (last) setCaseWanted(last.file)
       // 队列替用户跑了 N 份，历史回放也得跟着刷新，否则会显示「还没跑过」。
       loadHistory()
+      // 结论行换成队列最后那一份（Host 已把 lastReport 指向它）。
+      pullReport()
     } catch (error) {
       if (live.current) setCaseError(error.message)
     } finally {
@@ -1325,6 +1327,7 @@ function Snapshots({ t, a, run, poll, start }) {
         {history.map(row => (
           <div className="dsa-row" key={`${row.at}-${row.report?.name ?? row.file}`} style={{ padding: '3px 0' }}>
             <span className="dsa-mono" style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+              {row.via === 'queue' ? t('队列 · ', 'Queue · ') : ''}
               {`${new Date(row.at).toLocaleTimeString()} · ${row.file} · `}
               {t(...(CONCLUSION[row.conclusion] ?? ['用例结束', 'Case finished']))}
               {` ${row.passed}/${row.total}`}
