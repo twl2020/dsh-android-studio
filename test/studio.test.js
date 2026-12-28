@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Studio } from '../lib/studio.js'
 import { Session } from '../lib/session.js'
+import { encodePng } from '../lib/png.js'
 import { EventEmitter } from 'node:events'
 
 // Regression tests for the session-feedback closure (DEVELOPMENT.md T01/T03):
@@ -565,7 +566,7 @@ test('V0.5 日志导出：落盘、可下载、行数与过滤词受校验', asy
   const { studio, calls } = previewStudio()
   const body = { op: 'logcat', view: VIEW, key: 'key-1', sid: 'sid-1', lines: '500', filter: 'AndroidRuntime', level: '' }
   const out = await studio.execute(body)
-  assert.match(out.log.name, /^logcat-[\dT-]+\.txt$/)
+  assert.match(out.log.name, /^logcat-[\dTZ-]+\.txt$/)
   assert.equal(out.log.lines, 2)
   assert.equal(out.log.size, Buffer.byteLength('line one\nFATAL EXCEPTION: main\n'))
   assert.deepEqual(calls[0].argv, ['500', 'AndroidRuntime', ''])
@@ -634,7 +635,7 @@ test('V0.5 回归用例：列出 cases/ 里的 JSON，跑完把报告写进会�
   assert.equal(out.report.conclusion, 'passed')
   assert.equal(out.report.passed, 2)
   assert.equal(out.report.total, 2)
-  assert.match(out.file.name, /^report-[\dT-]+\.json$/)
+  assert.match(out.file.name, /^report-[\dTZ-]+\.json$/)
   assert.ok(out.file.size > 0)
 
   const saved = JSON.parse(await readFile(studio.downloadFile('key-1', out.file.name), 'utf8'))
@@ -657,7 +658,7 @@ test('V0.5 用例证据：截图进会话目录，报告可回取，取消不谎
   const out = await studio.execute({ op: 'caseRun', view: VIEW, key: 'key-1', sid: 'sid-1', file: 'shot.json' })
   assert.equal(out.report.conclusion, 'passed')
   const [shot] = out.report.evidence
-  assert.match(shot.file, /^home-[\dT-]+\.png$/)
+  assert.match(shot.file, /^home-[\dTZ-]+\.png$/)
   assert.equal(shot.index, 0)
   assert.match(studio.downloadFile('key-1', shot.file), /sid-1[/\\]home-/)
 
@@ -868,7 +869,7 @@ test('V0.6 队列：按文件名顺序跑，第一份不通过就停下，没跑
     ['b-fail.json', 'failed'],
   ])
   // 汇总落进会话目录，面板可下载；每份用例的报告也各自留着。
-  assert.match(out.file.name, /^queue-[\dT-]+\.json$/)
+  assert.match(out.file.name, /^queue-[\dTZ-]+\.json$/)
   const doc = JSON.parse(await readFile(studio.downloadFile('key-1', out.file.name), 'utf8'))
   assert.equal(doc.ran, 2)
   assert.equal(doc.results[1].total, 1)
@@ -891,6 +892,35 @@ test('V0.6 队列：按文件名顺序跑，第一份不通过就停下，没跑
   const clean = await studio.execute({ op: 'caseQueue', view: VIEW, key: 'key-1', sid: 'sid-1' })
   assert.equal(clean.queue.conclusion, 'passed')
   assert.deepEqual(clean.queue.skipped, [])
+})
+
+test('V0.6 视觉回归：同一用例两次运行的截图逐张对比，差异图落在会话目录', async () => {
+  const { studio } = previewStudio()
+  await mkdir(studio.cases, { recursive: true })
+  await writeFile(join(studio.cases, 'vsmoke.json'), JSON.stringify({
+    name: '两次截图', steps: [{ do: 'screenshot', as: 'first' }],
+  }))
+  const solid = (rgb) => {
+    const data = new Uint8Array(8 * 8 * 4)
+    for (let i = 0; i < 8 * 8; i++) data.set([...rgb, 255], i * 4)
+    return encodePng({ width: 8, height: 8, data })
+  }
+  let call = 0
+  studio.adb.frame = async () => (call++ === 0 ? solid([0, 0, 0]) : solid([255, 0, 0]))
+
+  // 只跑一次不能对比：要说清原因，而不是给个空结果。
+  await studio.execute({ op: 'caseRun', view: VIEW, key: 'key-1', sid: 'sid-1', file: 'vsmoke.json' })
+  await assert.rejects(
+    studio.execute({ op: 'caseDiff', view: VIEW, key: 'key-1', sid: 'sid-1', file: 'vsmoke.json' }),
+    /跑过两次/,
+  )
+
+  await studio.execute({ op: 'caseRun', view: VIEW, key: 'key-1', sid: 'sid-1', file: 'vsmoke.json' })
+  const out = await studio.execute({ op: 'caseDiff', view: VIEW, key: 'key-1', sid: 'sid-1', file: 'vsmoke.json' })
+  assert.equal(out.diff.pairs.length, 1)
+  assert.equal(out.diff.overall, 1, '全黑 → 全红：每个像素都变了')
+  assert.match(out.diff.pairs[0].name, /^diff-1-[\dTZ-]+\.png$/)
+  assert.match(studio.downloadFile('key-1', out.diff.pairs[0].name), /sid-1[/\\]diff-1-/)
 })
 
 test('V0.6 用例步：长按/按键/文字最终都落在 adb 认识的四种动作上', async () => {

@@ -235,6 +235,8 @@ function Snapshots({ t, a, run, poll, start }) {
   const [libBusy, setLibBusy] = useState(false)
   const [libError, setLibError] = useState('')
   const [history, setHistory] = useState([])
+  // V0.6 视觉回归：最近两次运行的逐张对比结果。
+  const [diff, setDiff] = useState(null)
   // V0.6 应用版本号与性能历史曲线。
   const [versions, setVersions] = useState(null)
   const [perfHistory, setPerfHistory] = useState([])
@@ -589,6 +591,23 @@ function Snapshots({ t, a, run, poll, start }) {
     } catch { /* 忽略 */ }
   }
 
+  // 视觉回归：把同一用例最近两次的截图逐张对比，差异图可以直接下载。
+  async function runDiff() {
+    if (caseBusy || !caseWanted) return
+    setCaseBusy(true)
+    setCaseError('')
+    setDiff(null)
+    try {
+      const value = await latest.current('caseDiff', { key, sid, file: caseWanted })
+      if (!live.current || !value?.diff) return
+      setDiff(value.diff)
+    } catch (error) {
+      if (live.current) setCaseError(error.message)
+    } finally {
+      if (live.current) setCaseBusy(false)
+    }
+  }
+
   async function readCase(file) {
     const value = await libCall('caseRead', { file })
     if (!value?.draft || !live.current) return
@@ -720,6 +739,7 @@ function Snapshots({ t, a, run, poll, start }) {
     setVersions(null)
     setPerfHistory([])
     setHistory([])
+    setDiff(null)
     setLib(null)
     setDraft(null)
     again.current()
@@ -1323,6 +1343,38 @@ function Snapshots({ t, a, run, poll, start }) {
         {libError && <p className="dsa-warn" role="alert">{libError}</p>}
 
         <h4 style={{ margin: '12px 0 0' }}>{t('运行历史 · 回放', 'Run history · replay')}</h4>
+        <div className="dsa-row" style={{ marginBottom: 4 }}>
+          <button
+            disabled={!allowed || caseBusy || !caseWanted}
+            onClick={runDiff}
+          >
+            {t('对比最近两次', 'Diff last two runs')}
+          </button>
+          <span className="dsa-hint">{t('按截图顺序逐张比，尺寸变了算整体不一致。', 'Pairs shots by step order; a size change counts as a mismatch.')}</span>
+        </div>
+        {diff && (
+          <div style={{ padding: '2px 0 6px' }}>
+            <p style={{ margin: 0 }}>
+              {`${t('视觉回归', 'Visual diff')} · ${diff.base} → ${diff.next} · `}
+              {diff.overall == null
+                ? t('这一对没法比', 'Not comparable')
+                : t(`整体差异 ${(diff.overall * 100).toFixed(1)}%`, `Overall diff ${(diff.overall * 100).toFixed(1)}%`)}
+            </p>
+            {diff.pairs.map(row => (
+              <div className="dsa-row" key={row.index} style={{ padding: '2px 0' }}>
+                <span className="dsa-mono">
+                  {`${t('第', 'No.')} ${row.index + 1} ${t('张', 'shot')} · `}
+                  {row.reason || `${((row.ratio ?? 0) * 100).toFixed(2)}%`}
+                </span>
+                {row.name && (
+                  <a href={`/api/android-studio/file?file=${encodeURIComponent(row.name)}&key=${encodeURIComponent(key)}`} download={row.name}>
+                    {t('差异图', 'Diff image')}
+                  </a>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
         {!history.length && <p>{t('本次会话还没有跑过用例。', 'No case has run in this session yet.')}</p>}
         {history.map(row => (
           <div className="dsa-row" key={`${row.at}-${row.report?.name ?? row.file}`} style={{ padding: '3px 0' }}>

@@ -922,6 +922,7 @@ function Snapshots({ t, a, run, poll, start }) {
   const [libBusy, setLibBusy] = (0, import_react3.useState)(false);
   const [libError, setLibError] = (0, import_react3.useState)("");
   const [history, setHistory] = (0, import_react3.useState)([]);
+  const [diff, setDiff] = (0, import_react3.useState)(null);
   const [versions, setVersions] = (0, import_react3.useState)(null);
   const [perfHistory, setPerfHistory] = (0, import_react3.useState)([]);
   const recordingRef = (0, import_react3.useRef)(false);
@@ -1247,6 +1248,21 @@ function Snapshots({ t, a, run, poll, start }) {
     } catch {
     }
   }
+  async function runDiff() {
+    if (caseBusy || !caseWanted) return;
+    setCaseBusy(true);
+    setCaseError("");
+    setDiff(null);
+    try {
+      const value = await latest.current("caseDiff", { key, sid, file: caseWanted });
+      if (!live.current || !value?.diff) return;
+      setDiff(value.diff);
+    } catch (error) {
+      if (live.current) setCaseError(error.message);
+    } finally {
+      if (live.current) setCaseBusy(false);
+    }
+  }
   async function readCase(file) {
     const value = await libCall("caseRead", { file });
     if (!value?.draft || !live.current) return;
@@ -1360,6 +1376,7 @@ function Snapshots({ t, a, run, poll, start }) {
     setVersions(null);
     setPerfHistory([]);
     setHistory([]);
+    setDiff(null);
     setLib(null);
     setDraft(null);
     again.current();
@@ -1700,6 +1717,15 @@ function Snapshots({ t, a, run, poll, start }) {
     )),
     libError && /* @__PURE__ */ import_react3.default.createElement("p", { className: "dsa-warn", role: "alert" }, libError),
     /* @__PURE__ */ import_react3.default.createElement("h4", { style: { margin: "12px 0 0" } }, t("运行历史 · 回放", "Run history · replay")),
+    /* @__PURE__ */ import_react3.default.createElement("div", { className: "dsa-row", style: { marginBottom: 4 } }, /* @__PURE__ */ import_react3.default.createElement(
+      "button",
+      {
+        disabled: !allowed || caseBusy || !caseWanted,
+        onClick: runDiff
+      },
+      t("对比最近两次", "Diff last two runs")
+    ), /* @__PURE__ */ import_react3.default.createElement("span", { className: "dsa-hint" }, t("按截图顺序逐张比，尺寸变了算整体不一致。", "Pairs shots by step order; a size change counts as a mismatch."))),
+    diff && /* @__PURE__ */ import_react3.default.createElement("div", { style: { padding: "2px 0 6px" } }, /* @__PURE__ */ import_react3.default.createElement("p", { style: { margin: 0 } }, `${t("视觉回归", "Visual diff")} · ${diff.base} → ${diff.next} · `, diff.overall == null ? t("这一对没法比", "Not comparable") : t(`整体差异 ${(diff.overall * 100).toFixed(1)}%`, `Overall diff ${(diff.overall * 100).toFixed(1)}%`)), diff.pairs.map((row) => /* @__PURE__ */ import_react3.default.createElement("div", { className: "dsa-row", key: row.index, style: { padding: "2px 0" } }, /* @__PURE__ */ import_react3.default.createElement("span", { className: "dsa-mono" }, `${t("第", "No.")} ${row.index + 1} ${t("张", "shot")} · `, row.reason || `${((row.ratio ?? 0) * 100).toFixed(2)}%`), row.name && /* @__PURE__ */ import_react3.default.createElement("a", { href: `/api/android-studio/file?file=${encodeURIComponent(row.name)}&key=${encodeURIComponent(key)}`, download: row.name }, t("差异图", "Diff image"))))),
     !history.length && /* @__PURE__ */ import_react3.default.createElement("p", null, t("本次会话还没有跑过用例。", "No case has run in this session yet.")),
     history.map((row) => /* @__PURE__ */ import_react3.default.createElement("div", { className: "dsa-row", key: `${row.at}-${row.report?.name ?? row.file}`, style: { padding: "3px 0" } }, /* @__PURE__ */ import_react3.default.createElement("span", { className: "dsa-mono", style: { minWidth: 0, overflowWrap: "anywhere" } }, row.via === "queue" ? t("队列 · ", "Queue · ") : "", `${new Date(row.at).toLocaleTimeString()} · ${row.file} · `, t(...CONCLUSION[row.conclusion] ?? ["用例结束", "Case finished"]), ` ${row.passed}/${row.total}`), /* @__PURE__ */ import_react3.default.createElement("span", { className: "dsa-actions" }, row.report?.name && /* @__PURE__ */ import_react3.default.createElement("a", { href: `/api/android-studio/file?file=${encodeURIComponent(row.report.name)}&key=${encodeURIComponent(key)}`, download: row.report.name }, t("报告", "Report")), /* @__PURE__ */ import_react3.default.createElement("button", { disabled: !allowed || caseBusy, onClick: () => replayCase(row.file) }, t("回放", "Replay")))))
   ));
