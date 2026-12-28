@@ -2296,11 +2296,11 @@ function Workbench({ t }) {
   const [dismissed, dismiss] = (0, import_react5.useState)(0);
   const [warnDismissed, dismissWarn] = (0, import_react5.useState)(false);
   const [adding, setAdding] = (0, import_react5.useState)(false);
+  const a = data?.active;
   const addingSid = a?.sid;
   (0, import_react5.useEffect)(() => {
     setAdding(false);
   }, [addingSid]);
-  const a = data?.active;
   const chosen = a?.key || choice;
   const row = data?.devices?.find((d) => d.key === chosen);
   const busy = Boolean(pending || data?.busy || data?.cleaning || offline);

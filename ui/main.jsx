@@ -130,10 +130,10 @@ function Workbench({ t }) {
   const [dismissed, dismiss] = useState(0);
   const [warnDismissed, dismissWarn] = useState(false);
   const [adding, setAdding] = useState(false);
+  const a = data?.active;
   // 连上新手机会换 sid：自动收起添加表单，别让面板一直敞着。
   const addingSid = a?.sid;
   useEffect(() => { setAdding(false) }, [addingSid]);
-  const a = data?.active;
   const chosen = a?.key || choice;
   // 防御：只要某次动作回了不含 devices 的状态，这里就会把整个面板炸掉。
   const row = data?.devices?.find((d) => d.key === chosen);
