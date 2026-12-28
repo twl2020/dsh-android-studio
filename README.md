@@ -1,4 +1,4 @@
-# DSH 安卓真机助手 · V0.6.0（真机工具测试版）
+# DSH 安卓真机助手 · V1.0.0-rc.1（真机工具测试版）
 - [Android 调试桥（ADB）](https://developer.android.com/tools/adb?hl=zh-cn)
 - 手机助手构建与人工检查：[android/README.md](./android/README.md)
 
@@ -508,6 +508,18 @@ npm run build     # 重新打包 client.js
 
 **验证**：电脑端 146 例（新增「暂停后可以继续：再发一次 request，范围与目标沿用原会话」）；Android 单测新增 `pausedSessionAcceptsANewRequestWhenDesktopResumes`（暂停→收到 request→回到 REQUEST→允许后 ACTIVE）；助手 0.2.4（versionCode 6）。
 
+### 8.24 面板快捷键与投屏占位帧（V1.0 切片一收尾，2026-12-29）
+
+- 快捷键：`←`/`→` 在设备标签之间切聚焦（两台以上才生效），`Esc` 收起确认卡或「添加设备」；焦点在输入框、下拉框或可编辑区域时一律不拦，避免抢走输入。
+- 占位帧：投屏收摊时把最后一帧压成 JPEG（质量 0.6）留在内存，按设备 `sid` 区分；切回该设备时先铺这一帧（模糊压暗）直到首帧到达，既不是黑屏，也不会被误认成实时画面。
+- 验收：`npm run build` 后在两台设备间来回切标签，第二台首帧到达前应能看到上一台最后一帧。
+
+### 8.25 日志翻页（V0.5 补口，2026-12-29）
+
+- `logcat` 增加可选 `offset`：0 是最新一页；翻页时先多取 `limit + offset` 行，再丢掉尾部 `offset` 行，所以每页仍是 `limit` 行。
+- 面板在抓取后按情况出现「更新一页」「更早一页」，行数提示里标出「往前 N 行」。
+- 旧调用不传 `offset` 依旧合法（校验里按可选字段处理）；偏移上限 100000，单次 `-t` 最多 7000 行，避免把桥拖爆。
+
 ## V1.0 多设备并发（设计）
 
 现在是单 `active` 会话：一次绑一台设备、一条助手连接、一份授权。要同时看两台，缺口不在协议而在**路由**——每个操作体里已经带了 `sid`（面板从会话拿到原样发回，`validate()` 也要求它是 UUID），只是 `execute()` 忽略它、一律用 `this.active`。所以分两步，每步都能单独验收。
@@ -533,13 +545,18 @@ npm run build     # 重新打包 client.js
 - 面板有了添加入口：会话在用时，标签栏右侧出现「＋ 添加设备」，展开就是同一张连接表单；连上新手机自动收起，聚焦切到新设备。
 - 标签栏一直只在两台以上出现，单设备时面板与过去一模一样；换设备不会打断投屏的逻辑仍是「先收摊再切」（`switch` 不碰 video）。
 
-**验收**：两台设备同时连上，面板出现两个标签；A 跑用例时 B 仍能截图看日志；断掉一台只影响那一台，另一台的会话与历史都在。切片一是纯增量，可先用单设备回归确认不影响现有 145 例。
+**第二台设备进不来（2026-12-29 修复）**：有会话时设备行被 `busy || !!a` 全部置灰，且 `chosen = a?.key || choice` 把选择锁死在聚焦设备上，于是第二台点不动。现在 `chosen = choice || a?.key`、设备行只受 `busy` 约束；会话在用时点另一台会展开「添加设备」，选中新设备直接给「连接助手」入口，会话建立/切换后清空手动选择。
+
+**验收**：两台设备同时连上，面板出现两个标签；A 跑用例时 B 仍能截图看日志；断掉一台只影响那一台，另一台的会话与历史都在。切片一是纯增量，可先用单设备回归确认不影响现有 146 例。
+
+**客户端版本（2026-12-29）**：`package.json` 从 `0.2.0` 改成 `1.0.0-rc.1`（与 V0.6 全量 + V1.0 切片一对齐），面板右上角角标改成 `V1.0-rc1`；手机助手仍是 `0.2.4` / versionCode 6，两者版本线相互独立。
 
 ## 9. 依赖与许可
 
 - 运行依赖：DSH 客户端注入 `dsh-client-connection / locale / ui-layout / ui-sidebar`；Host 注入 `connection / credentials / tools`。
 - 构建：esbuild 0.25.12（devDependency）；Android 端 JDK 17 / Gradle 8.11.1 / SDK Platform 35 / Build Tools 34.0.0。
 - 本插件作为本地包使用（`private: true`），未发布到 npm。
+- 持续集成：`.github/workflows/ci.yml` 在 `windows-latest` + Node 22.12 上跑 `npm ci` → `npm test` → `npm run build`，并校验 `client.js` 与 `ui/` 源码同步（构建后 `git status --porcelain client.js` 必须为空）。整条流水线不碰 adb，所以不需要真机或授权。
 
 ## 参考
 

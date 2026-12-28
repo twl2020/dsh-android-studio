@@ -8,6 +8,9 @@ import { liveRecordHint } from './messages.js'
 
 const SLOP = 24
 const HOLD_MS = 600
+// 多设备切换时投屏必须重新握手；把各设备最后一帧留在内存里，
+// 切回去的瞬间先铺这一帧，不至于整块黑屏让人以为设备掉了。
+const frozen = new Map()
 
 export function Live({ t, a, run, leave, quality = 'high' }) {
   const canvas = useRef(null), popup = useRef(null), panel = useRef(null)
@@ -16,6 +19,8 @@ export function Live({ t, a, run, leave, quality = 'high' }) {
   const [open, setOpen] = useState(false)
   const [text, setText] = useState('')
   const { key, sid } = a
+  const [poster] = useState(() => frozen.get(sid) || '')
+  const [ready, setReady] = useState(false)
   const control = a.scope === 'control'
   const [taken, setTaken] = useState(false)
   const input = useRef({ remote: false, busy: false }).current
@@ -119,6 +124,7 @@ export function Live({ t, a, run, leave, quality = 'high' }) {
       const elapsed = performance.now() - since
       if (++count === 1 && !surface.dataset.ready) {
         surface.dataset.ready = '1'
+        setReady(true)
         setStats(`${w} × ${h}`)
       }
       if (elapsed >= 1000) {
@@ -148,6 +154,7 @@ export function Live({ t, a, run, leave, quality = 'high' }) {
       }, () => {
         count = 0; since = performance.now()
         delete surface.dataset.ready
+        setReady(false)
         ctx.clearRect(0, 0, surface.width, surface.height)
         popup.current?.mirror(surface)
         setStats(t('正在续播…', 'Resuming stream…'))
@@ -181,6 +188,8 @@ export function Live({ t, a, run, leave, quality = 'high' }) {
       window.removeEventListener('resize', cancel)
       document.removeEventListener('fullscreenchange', cancel)
       if (!why) why = 'page closed'
+      // 收摊前留一帧：这一路最多 60vh 的画面，缩成 JPEG 也就几十 KB。
+      try { if (surface.width && surface.height) frozen.set(sid, surface.toDataURL('image/jpeg', 0.6)) } catch {}
       abort.abort()
       popup.current?.close()
       surface.width = 0
@@ -216,7 +225,9 @@ export function Live({ t, a, run, leave, quality = 'high' }) {
     <small>{stats || t('正在等待首帧…', 'Waiting for video…')} {note}</small>
     {/* 录制与投屏互斥：这里只提示，不提供录制入口（服务端会拒绝）。 */}
     <p className="dsa-record-hint">{liveRecordHint(t)}</p>
-    <div className="dsa-screen" style={{ height: '60vh' }}><canvas ref={canvas}
+    <div className="dsa-screen" style={{ height: '60vh', position: 'relative' }}>
+      {poster && !ready && <img className="dsa-poster" src={poster} alt="" aria-hidden="true" />}
+      <canvas ref={canvas}
       onPointerDown={e => down(e, false)} onPointerUp={e => up(e, false)} onPointerCancel={cancel} onLostPointerCapture={cancel}
       onWheel={e => roll(e, false)} onContextMenu={e => control && e.preventDefault()}
       style={{ display: 'block', width: '100%', height: '100%', objectFit: 'contain', touchAction: control && !taken ? 'none' : 'auto', cursor: control && !taken ? 'crosshair' : 'default' }} /></div>

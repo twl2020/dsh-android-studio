@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-android-studio",
-  "version": "0.2.0",
+  "version": "1.0.0-rc.1",
   "description": "Android device assistant for DSH: USB and wireless onboarding, phone consent and connection diagnostics.",
   "private": true,
   "type": "module",
@@ -11,7 +11,7 @@
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
-  "files": ["index.js", "lib/*.js", "client.js", "locale/*.json", "icon.svg", "cordis.patch.yml", "apk/release.json", "apk/DSH-Android-Assistant-0.2.0-test.apk"],
+  "files": ["index.js", "lib/*.js", "client.js", "locale/*.json", "icon.svg", "cordis.patch.yml", "apk/release.json", "apk/DSH-Android-Assistant-0.2.4-test.apk"],
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },
     "client": {

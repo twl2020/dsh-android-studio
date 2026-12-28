@@ -463,6 +463,26 @@ test('V0.5 日志：一次性导出、按过滤词裁剪、超量按行数截断
   assert.ok(commands().includes(`${prefix}shell logcat -d -v threadtime -t 100`))
 })
 
+test('V1.0 日志翻页：offset 多取一段再丢掉尾部，给出的正好是上一页', async () => {
+  // logcat -t N 只会给最后 N 行；翻页就要 N+offset 行，再把尾部 offset 行丢掉。
+  const all = Array.from({ length: 8 }, (_, i) => `12-29 03:00:0${i}.000  100  200 I Tag: line ${i}`)
+  const { adb, commands } = fixture({
+    [`${prefix}shell logcat -d -v threadtime -t 5`]: all.slice(3).join('\n'),
+  })
+  const page = await adb.logcat(phone, undefined, 2, '', '', 3)
+  assert.equal(page.lines, 2)
+  assert.match(page.text, /line 3/)
+  assert.match(page.text, /line 4/)
+  assert.ok(!page.text.includes('line 5'))
+  assert.equal(page.offset, 3)
+  assert.equal(page.more, true)
+  assert.ok(commands().includes(`${prefix}shell logcat -d -v threadtime -t 5`))
+  // 第一页同样是「取满说明还有更早的行」。
+  const head = await adb.logcat(phone, undefined, 5, '', '', 0)
+  assert.equal(head.offset, 0)
+  assert.equal(head.more, true)
+})
+
 test('V0.5 性能：内存、CPU、帧率与帧耗时分布从 dumpsys 解析，缺失数据不编造', async () => {
   const mem = [
     'Applications Memory Usage (in Kilobytes):',

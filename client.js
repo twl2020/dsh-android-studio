@@ -475,6 +475,7 @@ function problem(t, error) {
 // ui/live.jsx
 var SLOP = 24;
 var HOLD_MS = 600;
+var frozen = /* @__PURE__ */ new Map();
 function Live({ t, a, run, leave, quality = "high" }) {
   const canvas = (0, import_react2.useRef)(null), popup = (0, import_react2.useRef)(null), panel = (0, import_react2.useRef)(null);
   const [stats, setStats] = (0, import_react2.useState)("");
@@ -482,6 +483,8 @@ function Live({ t, a, run, leave, quality = "high" }) {
   const [open, setOpen] = (0, import_react2.useState)(false);
   const [text, setText] = (0, import_react2.useState)("");
   const { key, sid } = a;
+  const [poster] = (0, import_react2.useState)(() => frozen.get(sid) || "");
+  const [ready, setReady] = (0, import_react2.useState)(false);
   const control = a.scope === "control";
   const [taken, setTaken] = (0, import_react2.useState)(false);
   const input = (0, import_react2.useRef)({ remote: false, busy: false }).current;
@@ -596,6 +599,7 @@ function Live({ t, a, run, leave, quality = "high" }) {
       const elapsed = performance.now() - since;
       if (++count === 1 && !surface.dataset.ready) {
         surface.dataset.ready = "1";
+        setReady(true);
         setStats(`${w} × ${h2}`);
       }
       if (elapsed >= 1e3) {
@@ -607,7 +611,7 @@ function Live({ t, a, run, leave, quality = "high" }) {
     async function start() {
       const handle = {};
       stream.current = handle;
-      await continuous(signal, async (part, ready) => {
+      await continuous(signal, async (part, ready2) => {
         const stream2 = crypto.randomUUID();
         part.addEventListener("abort", () => {
           cancel();
@@ -621,7 +625,7 @@ function Live({ t, a, run, leave, quality = "high" }) {
             () => `${why || "no-error"} · ${drawn} frames`
           );
           if (!part.aborted) await decode(response, part, (frame) => {
-            ready();
+            ready2();
             paint(frame, stream2);
           }, fail);
         } catch (error) {
@@ -632,6 +636,7 @@ function Live({ t, a, run, leave, quality = "high" }) {
         count = 0;
         since = performance.now();
         delete surface.dataset.ready;
+        setReady(false);
         ctx.clearRect(0, 0, surface.width, surface.height);
         popup.current?.mirror(surface);
         setStats(t("正在续播…", "Resuming stream…"));
@@ -661,6 +666,10 @@ function Live({ t, a, run, leave, quality = "high" }) {
       window.removeEventListener("resize", cancel);
       document.removeEventListener("fullscreenchange", cancel);
       if (!why) why = "page closed";
+      try {
+        if (surface.width && surface.height) frozen.set(sid, surface.toDataURL("image/jpeg", 0.6));
+      } catch {
+      }
       abort.abort();
       popup.current?.close();
       surface.width = 0;
@@ -692,7 +701,7 @@ function Live({ t, a, run, leave, quality = "high" }) {
   }
   return /* @__PURE__ */ import_react2.default.createElement("div", { className: "dsa-block dsa-preview", ref: panel }, /* @__PURE__ */ import_react2.default.createElement("div", { className: "dsa-row" }, /* @__PURE__ */ import_react2.default.createElement("strong", null, label), /* @__PURE__ */ import_react2.default.createElement("button", { className: "dsa-danger", onClick: () => run("stop", { key, sid }) }, t("立即停止", "Stop now"))), /* @__PURE__ */ import_react2.default.createElement("div", { className: "dsa-actions" }, taken && /* @__PURE__ */ import_react2.default.createElement("button", { onClick: () => transfer(false) }, t("收回操作权", "Take back control")), /* @__PURE__ */ import_react2.default.createElement("button", { onClick: () => leave(false) }, t("切回截图模式", "Back to snapshots")), /* @__PURE__ */ import_react2.default.createElement("button", { onClick: () => {
     if (savePng(canvas.current)) setNote(t("已保存到浏览器下载目录。", "Saved to your downloads."));
-  } }, t("保存当前画面", "Save frame")), /* @__PURE__ */ import_react2.default.createElement("button", { onClick: detach }, open ? t("关闭独立窗口", "Close window") : t("独立窗口", "Open window")), document.fullscreenEnabled && /* @__PURE__ */ import_react2.default.createElement("button", { onClick: () => (document.fullscreenElement === panel.current ? document.exitFullscreen() : panel.current.requestFullscreen()).catch(() => setNote(t("无法切换全屏", "Fullscreen unavailable"))) }, t("切换全屏", "Toggle fullscreen"))), /* @__PURE__ */ import_react2.default.createElement("small", null, stats || t("正在等待首帧…", "Waiting for video…"), " ", note), /* @__PURE__ */ import_react2.default.createElement("p", { className: "dsa-record-hint" }, liveRecordHint(t)), /* @__PURE__ */ import_react2.default.createElement("div", { className: "dsa-screen", style: { height: "60vh" } }, /* @__PURE__ */ import_react2.default.createElement(
+  } }, t("保存当前画面", "Save frame")), /* @__PURE__ */ import_react2.default.createElement("button", { onClick: detach }, open ? t("关闭独立窗口", "Close window") : t("独立窗口", "Open window")), document.fullscreenEnabled && /* @__PURE__ */ import_react2.default.createElement("button", { onClick: () => (document.fullscreenElement === panel.current ? document.exitFullscreen() : panel.current.requestFullscreen()).catch(() => setNote(t("无法切换全屏", "Fullscreen unavailable"))) }, t("切换全屏", "Toggle fullscreen"))), /* @__PURE__ */ import_react2.default.createElement("small", null, stats || t("正在等待首帧…", "Waiting for video…"), " ", note), /* @__PURE__ */ import_react2.default.createElement("p", { className: "dsa-record-hint" }, liveRecordHint(t)), /* @__PURE__ */ import_react2.default.createElement("div", { className: "dsa-screen", style: { height: "60vh", position: "relative" } }, poster && !ready && /* @__PURE__ */ import_react2.default.createElement("img", { className: "dsa-poster", src: poster, alt: "", "aria-hidden": "true" }), /* @__PURE__ */ import_react2.default.createElement(
     "canvas",
     {
       ref: canvas,
@@ -922,6 +931,7 @@ function Snapshots({ t, a, run, poll, start, quality = "high", grade = () => {
   const [pullPath, setPullPath] = (0, import_react3.useState)("");
   const [pulled, setPulled] = (0, import_react3.useState)(null);
   const [logInfo, setLogInfo] = (0, import_react3.useState)(null);
+  const [logPage, setLogPage] = (0, import_react3.useState)(0);
   const [bundle, setBundle] = (0, import_react3.useState)(null);
   const [logLines, setLogLines] = (0, import_react3.useState)("500");
   const [logFilter, setLogFilter] = (0, import_react3.useState)("");
@@ -1163,9 +1173,13 @@ function Snapshots({ t, a, run, poll, start, quality = "high", grade = () => {
       if (live.current) setDiagnoseBusy("");
     }
   }
-  function captureLog() {
-    diagnose("logcat", { lines: logLines.trim(), filter: logFilter.trim(), level: logLevel }, (value) => {
-      if (value.log) setLogInfo(value.log);
+  function captureLog(offset = 0) {
+    const back = Math.max(0, offset);
+    diagnose("logcat", { lines: logLines.trim(), filter: logFilter.trim(), level: logLevel, offset: String(back) }, (value) => {
+      if (value.log) {
+        setLogInfo(value.log);
+        setLogPage(back);
+      }
     });
   }
   function packBundle() {
@@ -1683,8 +1697,8 @@ function Snapshots({ t, a, run, poll, start, quality = "high", grade = () => {
       /* @__PURE__ */ import_react3.default.createElement("option", { value: "W" }, "W"),
       /* @__PURE__ */ import_react3.default.createElement("option", { value: "E" }, "E"),
       /* @__PURE__ */ import_react3.default.createElement("option", { value: "F" }, "F")
-    )), /* @__PURE__ */ import_react3.default.createElement("button", { disabled: !allowed || Boolean(diagnoseBusy), onClick: captureLog }, diagnoseBusy === "logcat" ? t("读取中…", "Reading…") : t("抓取日志", "Capture log"))),
-    logInfo && /* @__PURE__ */ import_react3.default.createElement("p", { className: "dsa-record-result", role: "status" }, logInfo.name, ` · ${logInfo.lines} `, t("行", "lines"), ` · ${(logInfo.size / 1024).toFixed(1)} KB · `, t("崩溃", "Crash"), " ", logInfo.kinds.crash, " / ANR ", logInfo.kinds.anr, " / ", t("权限", "Denied"), " ", logInfo.kinds.denied, " / ", t("网络", "Network"), " ", logInfo.kinds.network, " ", /* @__PURE__ */ import_react3.default.createElement("a", { href: `/api/android-studio/file?file=${encodeURIComponent(logInfo.name)}&key=${encodeURIComponent(key)}`, download: logInfo.name }, t("下载", "Download"))),
+    )), /* @__PURE__ */ import_react3.default.createElement("button", { disabled: !allowed || Boolean(diagnoseBusy), onClick: () => captureLog(0) }, diagnoseBusy === "logcat" ? t("读取中…", "Reading…") : t("抓取日志", "Capture log")), logPage > 0 && /* @__PURE__ */ import_react3.default.createElement("button", { disabled: !allowed || Boolean(diagnoseBusy), onClick: () => captureLog(Math.max(0, logPage - Number(logLines))) }, t("更新一页", "Newer page")), logInfo?.more && /* @__PURE__ */ import_react3.default.createElement("button", { disabled: !allowed || Boolean(diagnoseBusy), onClick: () => captureLog(logPage + Number(logLines)) }, t("更早一页", "Older page"))),
+    logInfo && /* @__PURE__ */ import_react3.default.createElement("p", { className: "dsa-record-result", role: "status" }, logInfo.name, ` · ${logInfo.lines} `, t("行", "lines"), logPage > 0 ? ` · ${t("往前", "back")} ${logPage} ${t("行", "lines")}` : "", ` · ${(logInfo.size / 1024).toFixed(1)} KB · `, t("崩溃", "Crash"), " ", logInfo.kinds.crash, " / ANR ", logInfo.kinds.anr, " / ", t("权限", "Denied"), " ", logInfo.kinds.denied, " / ", t("网络", "Network"), " ", logInfo.kinds.network, " ", /* @__PURE__ */ import_react3.default.createElement("a", { href: `/api/android-studio/file?file=${encodeURIComponent(logInfo.name)}&key=${encodeURIComponent(key)}`, download: logInfo.name }, t("下载", "Download"))),
     /* @__PURE__ */ import_react3.default.createElement("div", { className: "dsa-fields" }, /* @__PURE__ */ import_react3.default.createElement("label", null, t("性能：应用包名", "Performance: package"), /* @__PURE__ */ import_react3.default.createElement(
       "input",
       {
@@ -2119,7 +2133,9 @@ var studio_default = `.dsa {
 .dsa-result p { margin: 2px 0 0; }
 .dsa-progress { color: var(--muted); font-size: 13px; }
 .dsa-screen { margin: 14px 0 10px; border: 1px solid var(--edge); border-radius: 12px; overflow: hidden; background: #000; max-height: 60vh; }
-.dsa-screen img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.dsa-screen img { display: block; width: 100%; height: 100%; object-fit: contain; }\r
+/* 切换设备时的占位帧：浅模糊压暗，明显不是实时画面，但比黑屏友好。 */\r
+.dsa-poster { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; filter: blur(2px) brightness(.75); }
 .dsa-screen.dsa-interactive img { touch-action: none; cursor: crosshair; }
 .dsa-preview:fullscreen { background: var(--paper); color: var(--ink); padding: 16px; overflow: auto; display: flex; flex-direction: column; gap: 8px; }
 .dsa-preview:fullscreen > .dsa-row { position: sticky; top: 0; background: var(--paper); z-index: 1; flex-wrap: wrap; }
@@ -2302,6 +2318,33 @@ function Workbench({ t }) {
     setAdding(false);
     choose("");
   }, [addingSid]);
+  (0, import_react5.useEffect)(() => {
+    const tabs = data?.tabs || [];
+    function onKey(e) {
+      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+      const tag = String(e.target?.tagName || "").toLowerCase();
+      if (tag === "input" || tag === "textarea" || tag === "select" || e.target?.isContentEditable) return;
+      if (e.key === "Escape") {
+        if (action) {
+          e.preventDefault();
+          settle(false);
+        } else if (adding) {
+          e.preventDefault();
+          setAdding(false);
+        }
+        return;
+      }
+      if (tabs.length < 2 || e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      const at = tabs.findIndex((tab) => tab.focused);
+      if (at < 0) return;
+      const next = tabs[(at + (e.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length];
+      if (!next || next.focused) return;
+      e.preventDefault();
+      run("switch", { key: next.key, sid: next.sid });
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [data, adding, action]);
   const chosen = choice || a?.key;
   const row = data?.devices?.find((d) => d.key === chosen);
   const busy = Boolean(pending || data?.busy || data?.cleaning || offline);
@@ -2325,7 +2368,7 @@ function Workbench({ t }) {
     else if (yes) run("forget", { key: row2.key, sid });
   }
   const actions = { pair: t("正在配对", "Pairing"), connect: t("正在连接", "Connecting"), scan: t("正在查找设备", "Finding devices"), open: t("正在验证安全连接", "Checking secure link"), inspect: t("正在核对安装包", "Checking APK"), install: t("正在安装，请留意手机上的系统提示", "Installing. Check system prompts on the phone") };
-  return h("div", { className: "dsa" }, h("style", null, studio_default), h("header", null, h("div", { className: "dsa-wrap dsa-row" }, h("h1", null, h(Icon, { size: 23 }), t("安卓真机助手", "Android device assistant"), h("small", null, "V0.2")), a ? h("div", { className: "dsa-actions" }, a.phase === "active" && a.owner && h("button", { onClick: () => run("pause", { key: a.key, sid: a.sid }) }, h(Icon, { name: "pause" }), t("暂停", "Pause")), h("button", { className: "dsa-danger", disabled: a.phase === "stopping", onClick: () => run("stop", { key: a.key, sid: a.sid }) }, h(Icon, { name: "stop" }), t("立即停止", "Stop now"))) : h("span", { className: "dsa-label" }, h(Icon, { name: "lock" }), t("仅本机 · 人工授权与操作", "Local · Human-approved and human-operated")))), h("div", { className: "dsa-scroll" }, h("div", { className: "dsa-wrap" }, offline && h("div", { className: "dsa-banner dsa-error", role: "alert" }, problem(t, offline), h("button", { onClick: refresh }, t("重试", "Retry"))), !data && !offline && h("progress", { "aria-label": t("加载环境", "Checking environment") }), data && h(import_react5.Fragment, null, h(Environment, { t, data, busy: busy || !!a, retry: () => run("probe") }), h("div", { className: "dsa-grid" }, h(Devices, { t, data, ready, chosen, busy, scan, select: (key) => {
+  return h("div", { className: "dsa" }, h("style", null, studio_default), h("header", null, h("div", { className: "dsa-wrap dsa-row" }, h("h1", null, h(Icon, { size: 23 }), t("安卓真机助手", "Android device assistant"), h("small", null, PANEL_VERSION)), a ? h("div", { className: "dsa-actions" }, a.phase === "active" && a.owner && h("button", { onClick: () => run("pause", { key: a.key, sid: a.sid }) }, h(Icon, { name: "pause" }), t("暂停", "Pause")), h("button", { className: "dsa-danger", disabled: a.phase === "stopping", onClick: () => run("stop", { key: a.key, sid: a.sid }) }, h(Icon, { name: "stop" }), t("立即停止", "Stop now"))) : h("span", { className: "dsa-label" }, h(Icon, { name: "lock" }), t("仅本机 · 人工授权与操作", "Local · Human-approved and human-operated")))), h("div", { className: "dsa-scroll" }, h("div", { className: "dsa-wrap" }, offline && h("div", { className: "dsa-banner dsa-error", role: "alert" }, problem(t, offline), h("button", { onClick: refresh }, t("重试", "Retry"))), !data && !offline && h("progress", { "aria-label": t("加载环境", "Checking environment") }), data && h(import_react5.Fragment, null, h(Environment, { t, data, busy: busy || !!a, retry: () => run("probe") }), h("div", { className: "dsa-grid" }, h(Devices, { t, data, ready, chosen, busy, scan, select: (key) => {
     clear();
     choose(key);
     if (a) setAdding(true);
@@ -2375,6 +2418,7 @@ function Workbench({ t }) {
     h(Guard, { t, where: "会话面板" }, h(SessionPanel, { key: a.sid, a, apks: data.apks, row, t, run, poll, busy, confirm }))
   ) : !ready ? h("p", null, t("请先解决上面的环境检查问题。", "Resolve the environment issues above first.")) : row ? h(Helper, { t, row, apk: data.apk, busy, run, confirm }) : h(Connect, { t, busy, run, scan, hasRows: data.devices.some((d) => d.available) }))), h("footer", null, h(Icon, { name: "shield" }), h("span", null, t("系统配对、助手绑定与本次授权相互独立。停止或解绑不会撤销 Android 的调试信任；可在开发者选项中忘记电脑。", "System pairing, assistant pairing and session approval are separate. To revoke Android debugging trust, forget the computer in Developer options.")))))), action && h(Confirmation, { t, action, close: settle, busy }));
 }
+var PANEL_VERSION = "V1.0-rc1";
 var inject = ["slots", "locale"];
 function apply(ctx) {
   const t = (zh, en) => ctx.locale.resolveText({ zh, en });

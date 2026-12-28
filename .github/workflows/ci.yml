@@ -1,0 +1,46 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    # 插件本体是纯 Node（Host 逻辑 + 面板构建），不碰 adb，
+    # 所以只需要 Node 与 esbuild，跑在 Windows 上与开发机最接近。
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.12'
+          cache: npm
+
+      - name: 安装依赖
+        run: npm ci
+
+      - name: 回归测试
+        run: npm test
+
+      - name: 构建面板
+        run: npm run build
+
+      - name: 校验 client.js 与源码同步
+        shell: bash
+        run: |
+          if [ -n "$(git status --porcelain client.js)" ]; then
+            echo "client.js 与 ui/ 源码不同步：请本地 npm run build 后一起提交。"
+            git --no-pager diff --stat -- client.js
+            exit 1
+          fi

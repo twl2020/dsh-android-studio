@@ -109,6 +109,8 @@
 .dsa-progress { color: var(--muted); font-size: 13px; }
 .dsa-screen { margin: 14px 0 10px; border: 1px solid var(--edge); border-radius: 12px; overflow: hidden; background: #000; max-height: 60vh; }
 .dsa-screen img { display: block; width: 100%; height: 100%; object-fit: contain; }
+/* 切换设备时的占位帧：浅模糊压暗，明显不是实时画面，但比黑屏友好。 */
+.dsa-poster { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; filter: blur(2px) brightness(.75); }
 .dsa-screen.dsa-interactive img { touch-action: none; cursor: crosshair; }
 .dsa-preview:fullscreen { background: var(--paper); color: var(--ink); padding: 16px; overflow: auto; display: flex; flex-direction: column; gap: 8px; }
 .dsa-preview:fullscreen > .dsa-row { position: sticky; top: 0; background: var(--paper); z-index: 1; flex-wrap: wrap; }

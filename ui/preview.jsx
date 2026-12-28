@@ -232,6 +232,7 @@ function Snapshots({ t, a, run, poll, start, quality = 'high', grade = () => {} 
   const [pulled, setPulled] = useState(null)
   // V0.5 排查：日志与性能各自独立忙态，诊断报告由两者拼装成 Markdown。
   const [logInfo, setLogInfo] = useState(null)
+  const [logPage, setLogPage] = useState(0)
   const [bundle, setBundle] = useState(null)
   const [logLines, setLogLines] = useState('500')
   const [logFilter, setLogFilter] = useState('')
@@ -497,9 +498,11 @@ function Snapshots({ t, a, run, poll, start, quality = 'high', grade = () => {} 
       if (live.current) setDiagnoseBusy('')
     }
   }
-  function captureLog() {
-    diagnose('logcat', { lines: logLines.trim(), filter: logFilter.trim(), level: logLevel }, value => {
-      if (value.log) setLogInfo(value.log)
+  // 翻页只改 offset，抓取口径（行数/过滤/级别）沿用当前表单。
+  function captureLog(offset = 0) {
+    const back = Math.max(0, offset)
+    diagnose('logcat', { lines: logLines.trim(), filter: logFilter.trim(), level: logLevel, offset: String(back) }, value => {
+      if (value.log) { setLogInfo(value.log); setLogPage(back) }
     })
   }
   // 证据打包：目录里的截图、日志、报告、对比图加一份现场日志，合成一个 ZIP。
@@ -1185,14 +1188,25 @@ function Snapshots({ t, a, run, poll, start, quality = 'high', grade = () => {} 
               <option value="F">F</option>
             </select>
           </label>
-          <button disabled={!allowed || Boolean(diagnoseBusy)} onClick={captureLog}>
+          <button disabled={!allowed || Boolean(diagnoseBusy)} onClick={() => captureLog(0)}>
             {diagnoseBusy === 'logcat' ? t('读取中…', 'Reading…') : t('抓取日志', 'Capture log')}
           </button>
+          {logPage > 0 && (
+            <button disabled={!allowed || Boolean(diagnoseBusy)} onClick={() => captureLog(Math.max(0, logPage - Number(logLines)))}>
+              {t('更新一页', 'Newer page')}
+            </button>
+          )}
+          {logInfo?.more && (
+            <button disabled={!allowed || Boolean(diagnoseBusy)} onClick={() => captureLog(logPage + Number(logLines))}>
+              {t('更早一页', 'Older page')}
+            </button>
+          )}
         </div>
         {logInfo && (
           <p className="dsa-record-result" role="status">
             {logInfo.name}
             {` · ${logInfo.lines} `}{t('行', 'lines')}
+            {logPage > 0 ? ` · ${t('往前', 'back')} ${logPage} ${t('行', 'lines')}` : ''}
             {` · ${(logInfo.size / 1024).toFixed(1)} KB · `}
             {t('崩溃', 'Crash')} {logInfo.kinds.crash} / ANR {logInfo.kinds.anr} / {t('权限', 'Denied')} {logInfo.kinds.denied} / {t('网络', 'Network')} {logInfo.kinds.network}
             {' '}
