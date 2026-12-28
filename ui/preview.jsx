@@ -39,6 +39,11 @@ const KEYS = [['BACK', 'back', '返回', 'Back'], ['HOME', 'home', '主页', 'Ho
 // The bridge validates every coordinate as a string; toFixed returns one.
 const round = (value) => value.toFixed(4)
 
+// 整机流量速率：读数按字节/秒给，面板只做单位换算，不四舍五入到 0。
+const rate = (value) => (value >= 1048576 ? `${(value / 1048576).toFixed(1)} MB/s`
+  : value >= 1024 ? `${(value / 1024).toFixed(0)} KB/s`
+    : `${Math.round(value)} B/s`)
+
 // V0.6 用例库：面板里能编辑的就是这十一种动作，字段与 lib/cases.js 的白名单
 // 一一对应；保存时服务端再用 plan() 复核一遍，面板只是让人少打 JSON。
 const VERBS = [
@@ -731,7 +736,7 @@ function Snapshots({ t, a, run, poll, start }) {
         ? `- 异常统计：崩溃 ${logInfo.kinds.crash} · ANR ${logInfo.kinds.anr} · 权限 ${logInfo.kinds.denied} · 网络 ${logInfo.kinds.network}`
         : '',
       perf
-        ? `- 性能：${perf.pkg} · PSS ${mb(perf.pssKb)} · CPU ${perf.cpuPct == null ? '—' : `${perf.cpuPct}%`}${perf.frames ? ` · 渲染 ${perf.frames.rendered} 帧，卡顿 ${perf.frames.janky}，P95 ${perf.frames.p95 ?? '—'} ms` : ''}${perf.frameMs ? ` · 帧耗时 P50 ${perf.frameMs.p50 ?? '—'} / P90 ${perf.frameMs.p90 ?? '—'} / P99 ${perf.frameMs.p99 ?? '—'} ms` : ''}`
+        ? `- 性能：${perf.pkg} · PSS ${mb(perf.pssKb)} · CPU ${perf.cpuPct == null ? '—' : `${perf.cpuPct}%`}${perf.frames ? ` · 渲染 ${perf.frames.rendered} 帧，卡顿 ${perf.frames.janky}，P95 ${perf.frames.p95 ?? '—'} ms` : ''}${perf.frameMs ? ` · 帧耗时 P50 ${perf.frameMs.p50 ?? '—'} / P90 ${perf.frameMs.p90 ?? '—'} / P99 ${perf.frameMs.p99 ?? '—'} ms` : ''}${perf.battery ? ` · 整机电量 ${perf.battery.level == null ? '—' : `${perf.battery.level}%`}${perf.battery.temperatureC == null ? '' : ` / ${perf.battery.temperatureC.toFixed(1)} °C`}` : ''}${netRate ? ` · 整机流量 ↓${rate(netRate.rx)} ↑${rate(netRate.tx)}` : ''}`
         : '- 性能：未读取',
       startup ? `- 启动耗时：${startup.totalMs} ms（等待 ${startup.waitMs ?? '—'} ms）` : '',
       trend ? `- 内存趋势：${trend.kb.map(kb => (kb == null ? '—' : (kb / 1024).toFixed(1))).join(' → ')} MB` : '',
@@ -852,6 +857,19 @@ function Snapshots({ t, a, run, poll, start }) {
   const cpuPoints = perfHistory
     .filter(row => row.pkg === chartPkg && row.cpuPct != null)
     .map(row => ({ at: row.at, value: row.cpuPct }))
+  // 流量是整机累计字节：两次采样的差值除以间隔才是速率，单次读数只说明「用了多少」。
+  const netRows = perfHistory.filter(row => row.pkg === chartPkg && row.rxBytes != null && row.txBytes != null)
+  const netRate = (() => {
+    if (netRows.length < 2) return null
+    const prev = netRows[netRows.length - 2]
+    const last = netRows[netRows.length - 1]
+    const seconds = (last.at - prev.at) / 1000
+    if (!(seconds > 0)) return null
+    return {
+      rx: Math.max(0, (last.rxBytes - prev.rxBytes) / seconds),
+      tx: Math.max(0, (last.txBytes - prev.txBytes) / seconds),
+    }
+  })()
 
   return (
     <div ref={panel} className="dsa-block dsa-preview">
@@ -1150,6 +1168,8 @@ function Snapshots({ t, a, run, poll, start }) {
             {` · CPU ${perf.cpuPct == null ? '—' : `${perf.cpuPct}%`}`}
             {perf.frames && ` · ${t('渲染', 'Frames')} ${perf.frames.rendered} / ${t('卡顿', 'Janky')} ${perf.frames.janky} / P95 ${perf.frames.p95 ?? '—'} ms`}
             {perf.frameMs && ` · P50 ${perf.frameMs.p50 ?? '—'} / P90 ${perf.frameMs.p90 ?? '—'} / P99 ${perf.frameMs.p99 ?? '—'} ms`}
+            {perf.battery && ` · ${t('整机电量', 'Device battery')} ${perf.battery.level == null ? '—' : `${perf.battery.level}%`}${perf.battery.temperatureC == null ? '' : ` / ${perf.battery.temperatureC.toFixed(1)} °C`}`}
+            {netRate && ` · ${t('整机流量', 'Device traffic')} ↓${rate(netRate.rx)} ↑${rate(netRate.tx)}`}
           </p>
         )}
         {startup && (

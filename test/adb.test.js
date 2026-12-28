@@ -479,11 +479,21 @@ test('V0.5 性能：内存、CPU、帧率与帧耗时分布从 dumpsys 解析，
   const cpu = ['Load: 1.2 / 1.0 / 0.8',
     ' 12.5% 4321/com.example.one: 4.1% user + 8.4% kernel',
     ' 3.0% 4322/com.example.other: 1% user + 2% kernel'].join('\n')
+  const batt = ['Current Battery Service state:',
+    '  level: 87',
+    '  scale: 100',
+    '  temperature: 324'].join('\n')
+  const dev = ['Inter-|   Receive                                                |  Transmit',
+    ' face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed',
+    '    lo: 5000 50 0 0 0 0 0 0 5000 50 0 0 0 0 0 0',
+    ' wlan0: 1048576 900 0 0 0 0 0 0 524288 700 0 0 0 0 0 0'].join('\n')
   const { adb } = fixture({
     [`${prefix}shell dumpsys meminfo com.example.one`]: mem,
     [`${prefix}shell dumpsys gfxinfo com.example.one`]: gfx,
     [`${prefix}shell dumpsys gfxinfo com.example.one framestats`]: stats,
     [`${prefix}shell dumpsys cpuinfo`]: cpu,
+    [`${prefix}shell dumpsys battery`]: batt,
+    [`${prefix}shell cat /proc/net/dev`]: dev,
   })
   assert.deepEqual(await adb.perf(phone, undefined, 'com.example.one'), {
     pkg: 'com.example.one',
@@ -491,16 +501,20 @@ test('V0.5 性能：内存、CPU、帧率与帧耗时分布从 dumpsys 解析，
     cpuPct: 12.5,
     frames: { rendered: 600, janky: 24, p95: 21 },
     frameMs: { samples: 5, p50: 10, p90: 16, p99: 16 },
-  })
+    battery: { level: 87, temperatureC: 32.4 },
+    net: { rxBytes: 1048576, txBytes: 524288 },
+  }, '整机电量/温度与流量累加，回环接口不计入')
 
   const empty = fixture({
     [`${prefix}shell dumpsys meminfo com.example.one`]: { out: '', code: 1, err: 'No process found' },
     [`${prefix}shell dumpsys gfxinfo com.example.one`]: { out: '', code: 1, err: 'No process found' },
     [`${prefix}shell dumpsys gfxinfo com.example.one framestats`]: { out: '', code: 1, err: 'No process found' },
     [`${prefix}shell dumpsys cpuinfo`]: { out: '', code: 1, err: 'No process found' },
+    [`${prefix}shell dumpsys battery`]: { out: '', code: 1, err: 'No battery service' },
+    [`${prefix}shell cat /proc/net/dev`]: { out: '', code: 1, err: 'Permission denied' },
   })
   assert.deepEqual(await empty.adb.perf(phone, undefined, 'com.example.one'),
-    { pkg: 'com.example.one', pssKb: null, cpuPct: null, frames: null, frameMs: null },
+    { pkg: 'com.example.one', pssKb: null, cpuPct: null, frames: null, frameMs: null, battery: null, net: null },
     'missing data stays null, never guessed')
 })
 

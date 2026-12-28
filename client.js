@@ -738,6 +738,7 @@ var CONCLUSION = {
 };
 var KEYS = [["BACK", "back", "返回", "Back"], ["HOME", "home", "主页", "Home"], ["RECENTS", "recent", "最近", "Recent"]];
 var round = (value) => value.toFixed(4);
+var rate = (value) => value >= 1048576 ? `${(value / 1048576).toFixed(1)} MB/s` : value >= 1024 ? `${(value / 1024).toFixed(0)} KB/s` : `${Math.round(value)} B/s`;
 var VERBS = [
   ["tap", "点击", "Tap"],
   ["long", "长按", "Long press"],
@@ -1369,7 +1370,7 @@ function Snapshots({ t, a, run, poll, start }) {
       health ? `- 设备：Android ${health.release ?? "—"}（API ${health.sdk ?? "—"}）· 电量 ${health.battery ?? "—"}% · 剩余存储 ${health.freeMb == null ? "—" : `${(health.freeMb / 1024).toFixed(1)} GB`}` : "- 设备：未读取",
       logInfo ? `- 日志：${logInfo.name}（${logInfo.lines} 行，${(logInfo.size / 1024).toFixed(1)} KB，级别 ≥ ${logInfo.level || "V"}）` : "- 日志：未抓取",
       logInfo ? `- 异常统计：崩溃 ${logInfo.kinds.crash} · ANR ${logInfo.kinds.anr} · 权限 ${logInfo.kinds.denied} · 网络 ${logInfo.kinds.network}` : "",
-      perf ? `- 性能：${perf.pkg} · PSS ${mb(perf.pssKb)} · CPU ${perf.cpuPct == null ? "—" : `${perf.cpuPct}%`}${perf.frames ? ` · 渲染 ${perf.frames.rendered} 帧，卡顿 ${perf.frames.janky}，P95 ${perf.frames.p95 ?? "—"} ms` : ""}${perf.frameMs ? ` · 帧耗时 P50 ${perf.frameMs.p50 ?? "—"} / P90 ${perf.frameMs.p90 ?? "—"} / P99 ${perf.frameMs.p99 ?? "—"} ms` : ""}` : "- 性能：未读取",
+      perf ? `- 性能：${perf.pkg} · PSS ${mb(perf.pssKb)} · CPU ${perf.cpuPct == null ? "—" : `${perf.cpuPct}%`}${perf.frames ? ` · 渲染 ${perf.frames.rendered} 帧，卡顿 ${perf.frames.janky}，P95 ${perf.frames.p95 ?? "—"} ms` : ""}${perf.frameMs ? ` · 帧耗时 P50 ${perf.frameMs.p50 ?? "—"} / P90 ${perf.frameMs.p90 ?? "—"} / P99 ${perf.frameMs.p99 ?? "—"} ms` : ""}${perf.battery ? ` · 整机电量 ${perf.battery.level == null ? "—" : `${perf.battery.level}%`}${perf.battery.temperatureC == null ? "" : ` / ${perf.battery.temperatureC.toFixed(1)} °C`}` : ""}${netRate ? ` · 整机流量 ↓${rate(netRate.rx)} ↑${rate(netRate.tx)}` : ""}` : "- 性能：未读取",
       startup ? `- 启动耗时：${startup.totalMs} ms（等待 ${startup.waitMs ?? "—"} ms）` : "",
       trend ? `- 内存趋势：${trend.kb.map((kb) => kb == null ? "—" : (kb / 1024).toFixed(1)).join(" → ")} MB` : "",
       caseInfo ? `- 回归用例：${caseInfo.report.conclusion}，${caseInfo.report.passed}/${caseInfo.report.total} 步${caseInfo.report.failure ? `，${caseInfo.report.failure}` : ""}` : "- 回归用例：未运行",
@@ -1481,6 +1482,18 @@ function Snapshots({ t, a, run, poll, start }) {
   const chartPkg = perfPkg.trim() || perf?.pkg || "";
   const memoryPoints = perfHistory.filter((row) => row.pkg === chartPkg && row.pssKb != null).map((row) => ({ at: row.at, value: row.pssKb / 1024 }));
   const cpuPoints = perfHistory.filter((row) => row.pkg === chartPkg && row.cpuPct != null).map((row) => ({ at: row.at, value: row.cpuPct }));
+  const netRows = perfHistory.filter((row) => row.pkg === chartPkg && row.rxBytes != null && row.txBytes != null);
+  const netRate = (() => {
+    if (netRows.length < 2) return null;
+    const prev = netRows[netRows.length - 2];
+    const last = netRows[netRows.length - 1];
+    const seconds = (last.at - prev.at) / 1e3;
+    if (!(seconds > 0)) return null;
+    return {
+      rx: Math.max(0, (last.rxBytes - prev.rxBytes) / seconds),
+      tx: Math.max(0, (last.txBytes - prev.txBytes) / seconds)
+    };
+  })();
   return /* @__PURE__ */ import_react3.default.createElement("div", { ref: panel, className: "dsa-block dsa-preview" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "dsa-row" }, /* @__PURE__ */ import_react3.default.createElement("h3", null, /* @__PURE__ */ import_react3.default.createElement(Icon, { name: "display" }), t("低频预览 · 仅本机", "Low-rate preview · local only")), /* @__PURE__ */ import_react3.default.createElement("div", { className: "dsa-actions" }, /* @__PURE__ */ import_react3.default.createElement("button", { className: "dsa-primary", disabled: busy || recording || a.recording, onClick: start }, allowed ? t("实时投屏 · 可操作", "Live · interactive") : t("实时投屏 · 只读", "Live · view only")), taken && /* @__PURE__ */ import_react3.default.createElement("button", { onClick: () => transfer(false) }, t("收回操作权", "Take back control")), /* @__PURE__ */ import_react3.default.createElement("button", { onClick: detach }, detached ? t("关闭独立窗口", "Close window") : t("独立窗口", "Open window")), full && /* @__PURE__ */ import_react3.default.createElement("button", { className: "dsa-danger", onClick: () => run("stop", { key, sid }) }, t("立即停止", "Stop now")), document.fullscreenEnabled && /* @__PURE__ */ import_react3.default.createElement("button", { onClick: async () => {
     try {
       if (full) await document.exitFullscreen();
@@ -1624,7 +1637,7 @@ function Snapshots({ t, a, run, poll, start }) {
         onChange: (event) => setPerfPkg(event.target.value)
       }
     )), /* @__PURE__ */ import_react3.default.createElement("button", { disabled: !allowed || Boolean(diagnoseBusy) || !perfPkg.trim(), onClick: readPerf }, diagnoseBusy === "perf" ? t("读取中…", "Reading…") : t("读取性能", "Read performance")), /* @__PURE__ */ import_react3.default.createElement("button", { disabled: !allowed || Boolean(diagnoseBusy) || !perfPkg.trim(), onClick: readStartup }, diagnoseBusy === "startup" ? t("测量中…", "Measuring…") : t("测启动耗时", "Measure startup")), /* @__PURE__ */ import_react3.default.createElement("button", { disabled: !allowed || Boolean(diagnoseBusy) || !perfPkg.trim(), onClick: readTrend }, diagnoseBusy === "perfTrend" ? t("采样中…", "Sampling…") : t("内存趋势", "Memory trend"))),
-    perf && /* @__PURE__ */ import_react3.default.createElement("p", { className: "dsa-mono", role: "status" }, perf.pkg, ` · PSS ${perf.pssKb ? (perf.pssKb / 1024).toFixed(1) : "—"} MB`, ` · CPU ${perf.cpuPct == null ? "—" : `${perf.cpuPct}%`}`, perf.frames && ` · ${t("渲染", "Frames")} ${perf.frames.rendered} / ${t("卡顿", "Janky")} ${perf.frames.janky} / P95 ${perf.frames.p95 ?? "—"} ms`, perf.frameMs && ` · P50 ${perf.frameMs.p50 ?? "—"} / P90 ${perf.frameMs.p90 ?? "—"} / P99 ${perf.frameMs.p99 ?? "—"} ms`),
+    perf && /* @__PURE__ */ import_react3.default.createElement("p", { className: "dsa-mono", role: "status" }, perf.pkg, ` · PSS ${perf.pssKb ? (perf.pssKb / 1024).toFixed(1) : "—"} MB`, ` · CPU ${perf.cpuPct == null ? "—" : `${perf.cpuPct}%`}`, perf.frames && ` · ${t("渲染", "Frames")} ${perf.frames.rendered} / ${t("卡顿", "Janky")} ${perf.frames.janky} / P95 ${perf.frames.p95 ?? "—"} ms`, perf.frameMs && ` · P50 ${perf.frameMs.p50 ?? "—"} / P90 ${perf.frameMs.p90 ?? "—"} / P99 ${perf.frameMs.p99 ?? "—"} ms`, perf.battery && ` · ${t("整机电量", "Device battery")} ${perf.battery.level == null ? "—" : `${perf.battery.level}%`}${perf.battery.temperatureC == null ? "" : ` / ${perf.battery.temperatureC.toFixed(1)} °C`}`, netRate && ` · ${t("整机流量", "Device traffic")} ↓${rate(netRate.rx)} ↑${rate(netRate.tx)}`),
     startup && /* @__PURE__ */ import_react3.default.createElement("p", { className: "dsa-mono", role: "status" }, t("启动耗时", "Startup"), ` ${startup.totalMs} ms · `, t("等待", "Wait"), ` ${startup.waitMs ?? "—"} ms`),
     trend && /* @__PURE__ */ import_react3.default.createElement("p", { className: "dsa-mono", role: "status" }, t("内存趋势", "Memory trend"), ` ${trend.kb.map((kb) => kb == null ? "—" : `${(kb / 1024).toFixed(1)}`).join(" → ")} MB`),
     memoryPoints.length > 1 && /* @__PURE__ */ import_react3.default.createElement(Trend, { label: `${t("内存 PSS", "PSS memory")} · ${chartPkg}`, points: memoryPoints, unit: "MB", format: (value) => value.toFixed(0) }),

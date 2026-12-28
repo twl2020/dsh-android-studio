@@ -447,6 +447,20 @@ npm run build     # 重新打包 client.js
 
 **验证**：电脑端 136 → 137 例（新增「授权不限时：面板拿不到剩余秒数，只有停止或失联能结束会话」）；Android 单测改写两例（`onlyPingsKeepTheConnectionAlive`、`authorizationNoLongerExpiresWithTime`）全过；`client.js` 重建为 145398 B。
 
+### 8.20 整机电量与流量进性能读数（V0.7 前置，2026-12-29）
+
+**需求**：只报应用自身的 PSS/CPU 看不出「是不是在烤机」，补上整机电量与温度、整机流量。
+
+**改动**：
+
+- `lib/adb.js perf()` 多发两条命令：`dumpsys battery`（`level`、`temperature`，后者是十分之一摄氏度）与 `cat /proc/net/dev`（逐接口累计字节，`lo` 不计，其余求和）。二者缺失时字段为 `null`，不编造。
+- 返回对象新增 `battery: { level, temperatureC } | null` 与 `net: { rxBytes, txBytes } | null`；应用自身指标与整机指标在面板上分别标注，避免读成「这个应用耗了 87% 电」。
+- `lib/studio.js` 的 `recordPerf()` 把电量、温度与累计流量一并记进会话曲线（仍上限 60 点）。
+- 面板：性能读数行追加「整机电量 87% / 32.4 °C」与「整机流量 ↓x ↑y」；速率由**最近两次采样**的累计字节差除以时间差得出（`ui/preview.jsx` 的 `rate()` 只做单位换算），单次读不出速率就不显示。诊断报告的性能行同步带上这两项。
+- 流量是整机口径：同一台机器上别的应用也在收发，读数只能看量级，不能归因到目标应用。
+
+**验证**：电脑端 137 例不变（性能用例扩成同时断言电量/温度/流量与「回环不计入」，并保留「缺失即 null」）；`client.js` 重建为 146678 B。
+
 ## 9. 依赖与许可
 
 - 运行依赖：DSH 客户端注入 `dsh-client-connection / locale / ui-layout / ui-sidebar`；Host 注入 `connection / credentials / tools`。

@@ -245,7 +245,7 @@ export function androidTools(studio) {
     },
     {
       name: 'android_perf',
-      description: '读取一个应用的性能指标：mode=snapshot（默认）读内存、CPU 占比、渲染帧与帧耗时分布；mode=startup 实测一次冷启动耗时（会把应用拉到前台）；mode=trend 连采 4 次内存看趋势。需要「操作控制」授权。',
+      description: '读取一个应用的性能指标：mode=snapshot（默认）读内存、CPU 占比、渲染帧、帧耗时分布，并附整机电量/温度与累计流量（面板按两次采样的差值算速率）；mode=startup 实测一次冷启动耗时（会把应用拉到前台）；mode=trend 连采 4 次内存看趋势。需要「操作控制」授权。',
       parameters: schema({
         pkg: { type: 'string', description: '应用包名。' },
         mode: { type: 'string', description: 'snapshot（默认）| startup | trend。' },
