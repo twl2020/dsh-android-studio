@@ -225,6 +225,7 @@ function Snapshots({ t, a, run, poll, start, quality = 'high', grade = () => {} 
   const [pulled, setPulled] = useState(null)
   // V0.5 排查：日志与性能各自独立忙态，诊断报告由两者拼装成 Markdown。
   const [logInfo, setLogInfo] = useState(null)
+  const [bundle, setBundle] = useState(null)
   const [logLines, setLogLines] = useState('500')
   const [logFilter, setLogFilter] = useState('')
   const [logLevel, setLogLevel] = useState('')
@@ -488,6 +489,12 @@ function Snapshots({ t, a, run, poll, start, quality = 'high', grade = () => {} 
   function captureLog() {
     diagnose('logcat', { lines: logLines.trim(), filter: logFilter.trim(), level: logLevel }, value => {
       if (value.log) setLogInfo(value.log)
+    })
+  }
+  // 证据打包：目录里的截图、日志、报告、对比图加一份现场日志，合成一个 ZIP。
+  function packBundle() {
+    diagnose('bundle', {}, value => {
+      if (value.bundle) setBundle(value.bundle)
     })
   }
   function readPerf() {
@@ -1216,7 +1223,18 @@ function Snapshots({ t, a, run, poll, start, quality = 'high', grade = () => {} 
         {diagnoseError && <p className="dsa-warn" role="alert">{diagnoseError}</p>}
         <div className="dsa-actions" style={{ marginTop: 8 }}>
           <button disabled={!allowed} onClick={saveReport}>{t('生成诊断报告', 'Build report')}</button>
+          <button disabled={!allowed || Boolean(diagnoseBusy)} onClick={packBundle}>
+            {diagnoseBusy === 'bundle' ? t('打包中…', 'Packing…') : t('打包诊断证据', 'Bundle evidence')}
+          </button>
         </div>
+        {bundle && (
+          <p className="dsa-record-result" role="status">
+            {bundle.name}
+            {` · ${bundle.files} `}{t('个文件', 'files')}
+            {` · ${(bundle.size / 1024).toFixed(0)} KB `}
+            <a href={`/api/android-studio/file?file=${encodeURIComponent(bundle.name)}&key=${encodeURIComponent(key)}`} download={bundle.name}>{t('下载', 'Download')}</a>
+          </p>
+        )}
       </details>
       {/* V0.6 用例库：在面板里新建/编辑 cases/*.json，跑过的用例可以一键回放。 */}
       <details

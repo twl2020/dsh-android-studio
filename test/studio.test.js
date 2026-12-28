@@ -654,6 +654,42 @@ test('V0.5 日志导出：落盘、可下载、行数与过滤词受校验', asy
   await assert.rejects(preview.studio.execute(body), /仅允许|授权范围|控制/)
 })
 
+// Central-directory reader for the bundle tests: a ZIP has to be parseable by
+// something other than the writer that produced it.
+function zipNames(buffer) {
+  const end = buffer.length - 22
+  const count = buffer.readUInt16LE(end + 10)
+  let offset = buffer.readUInt32LE(end + 16)
+  const names = []
+  for (let i = 0; i < count; i += 1) {
+    const length = buffer.readUInt16LE(offset + 28)
+    names.push(buffer.subarray(offset + 46, offset + 46 + length).toString('utf8'))
+    offset += 46 + length + buffer.readUInt16LE(offset + 30) + buffer.readUInt16LE(offset + 32)
+  }
+  return names
+}
+
+test('V0.5 证据打包：会话目录 + 现场日志合成 ZIP，可下载且不嵌套旧包', async () => {
+  const { studio } = previewStudio()
+  const body = { view: VIEW, key: 'key-1', sid: 'sid-1' }
+  const log = await studio.execute({ ...body, op: 'logcat', lines: '500', filter: '', level: '' })
+
+  const out = await studio.execute({ ...body, op: 'bundle' })
+  assert.match(out.bundle.name, /^bundle-[\dTZ-]+\.zip$/)
+  assert.ok(out.bundle.size > 0)
+  const local = studio.downloadFile('key-1', out.bundle.name)
+  assert.match(local, /sid-1[/\\]bundle-/)
+
+  const names = zipNames(await readFile(local))
+  assert.deepEqual(names.sort(), [log.log.name, 'logcat-now.txt', 'summary.md'].sort())
+
+  // 再打一次：上一次的 ZIP 不能被卷进来（否则每次打包都翻倍）。
+  const again = await studio.execute({ ...body, op: 'bundle' })
+  const second = zipNames(await readFile(studio.downloadFile('key-1', again.bundle.name)))
+  assert.deepEqual(second.sort(), [log.log.name, 'logcat-now.txt', 'summary.md'].sort())
+  assert.ok(!second.some(name => name.endsWith('.zip')))
+})
+
 test('V0.5 性能快照：控制权下读取，返回内存与帧摘要', async () => {
   const { studio } = previewStudio()
   const out = await studio.execute({ op: 'perf', view: VIEW, key: 'key-1', sid: 'sid-1', pkg: 'com.example.one' })

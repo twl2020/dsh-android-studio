@@ -916,6 +916,7 @@ function Snapshots({ t, a, run, poll, start, quality = "high", grade = () => {
   const [pullPath, setPullPath] = (0, import_react3.useState)("");
   const [pulled, setPulled] = (0, import_react3.useState)(null);
   const [logInfo, setLogInfo] = (0, import_react3.useState)(null);
+  const [bundle, setBundle] = (0, import_react3.useState)(null);
   const [logLines, setLogLines] = (0, import_react3.useState)("500");
   const [logFilter, setLogFilter] = (0, import_react3.useState)("");
   const [logLevel, setLogLevel] = (0, import_react3.useState)("");
@@ -1156,6 +1157,11 @@ function Snapshots({ t, a, run, poll, start, quality = "high", grade = () => {
   function captureLog() {
     diagnose("logcat", { lines: logLines.trim(), filter: logFilter.trim(), level: logLevel }, (value) => {
       if (value.log) setLogInfo(value.log);
+    });
+  }
+  function packBundle() {
+    diagnose("bundle", {}, (value) => {
+      if (value.bundle) setBundle(value.bundle);
     });
   }
   function readPerf() {
@@ -1671,7 +1677,8 @@ function Snapshots({ t, a, run, poll, start, quality = "high", grade = () => {
     memoryPoints.length > 1 && /* @__PURE__ */ import_react3.default.createElement(Trend, { label: `${t("内存 PSS", "PSS memory")} · ${chartPkg}`, points: memoryPoints, unit: "MB", format: (value) => value.toFixed(0) }),
     cpuPoints.length > 1 && /* @__PURE__ */ import_react3.default.createElement(Trend, { label: `${t("CPU 占用", "CPU use")} · ${chartPkg}`, points: cpuPoints, unit: "%", format: (value) => value.toFixed(1) }),
     diagnoseError && /* @__PURE__ */ import_react3.default.createElement("p", { className: "dsa-warn", role: "alert" }, diagnoseError),
-    /* @__PURE__ */ import_react3.default.createElement("div", { className: "dsa-actions", style: { marginTop: 8 } }, /* @__PURE__ */ import_react3.default.createElement("button", { disabled: !allowed, onClick: saveReport }, t("生成诊断报告", "Build report")))
+    /* @__PURE__ */ import_react3.default.createElement("div", { className: "dsa-actions", style: { marginTop: 8 } }, /* @__PURE__ */ import_react3.default.createElement("button", { disabled: !allowed, onClick: saveReport }, t("生成诊断报告", "Build report")), /* @__PURE__ */ import_react3.default.createElement("button", { disabled: !allowed || Boolean(diagnoseBusy), onClick: packBundle }, diagnoseBusy === "bundle" ? t("打包中…", "Packing…") : t("打包诊断证据", "Bundle evidence"))),
+    bundle && /* @__PURE__ */ import_react3.default.createElement("p", { className: "dsa-record-result", role: "status" }, bundle.name, ` · ${bundle.files} `, t("个文件", "files"), ` · ${(bundle.size / 1024).toFixed(0)} KB `, /* @__PURE__ */ import_react3.default.createElement("a", { href: `/api/android-studio/file?file=${encodeURIComponent(bundle.name)}&key=${encodeURIComponent(key)}`, download: bundle.name }, t("下载", "Download")))
   ), /* @__PURE__ */ import_react3.default.createElement(
     "details",
     {
