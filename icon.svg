@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none">
+  <defs>
+    <linearGradient id="dsa-device" x1="10" y1="5" x2="26" y2="30" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#4DA9DA"/><stop offset="1" stop-color="#4361CA"/>
+    </linearGradient>
+  </defs>
+  <rect x="10" y="5.5" width="16" height="25" rx="3.5" stroke="url(#dsa-device)" stroke-width="2.6"/>
+  <path d="M16 9h4M16 27h4" stroke="#608EDE" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="m14 18 2.8 2.8 5.4-6" stroke="#23B3A0" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

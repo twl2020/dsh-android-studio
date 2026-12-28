@@ -1,0 +1,4 @@
+- insert:
+    - id: android-studio
+      name: '@local/dsh-android-studio'
+      config: {}

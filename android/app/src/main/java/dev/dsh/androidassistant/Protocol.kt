@@ -1,0 +1,245 @@
+package dev.dsh.androidassistant
+
+import com.google.gson.JsonObject
+import com.google.gson.stream.JsonReader
+import com.google.gson.stream.JsonToken
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.nio.ByteBuffer
+import java.security.MessageDigest
+import java.util.UUID
+
+internal const val LIMIT = 4096
+internal const val HEARTBEAT = 2_000L
+internal const val TIMEOUT = 6_000L
+internal const val APPROVAL = 60_000L
+internal const val TTL = 900L
+
+internal fun digest(value: ByteArray): String = MessageDigest.getInstance("SHA-256")
+    .digest(value).joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
+
+// No unbounded readLine(), character replacement, nested data or duplicate fields.
+internal fun readFrame(input: InputStream): String {
+    val bytes = ByteArrayOutputStream()
+    while (true) {
+        val b = input.read()
+        require(b >= 0)
+        if (b == 10) break
+        require(bytes.size() < LIMIT)
+        bytes.write(b)
+    }
+    return Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes.toByteArray())).toString()
+}
+
+private val positive = Regex("[1-9][0-9]{0,18}")
+private val packageName = Regex("[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z][A-Za-z0-9_]*)+")
+
+private fun parse(line: String): Map<String, Any> = JsonReader(line.reader()).use { r ->
+    val result = mutableMapOf<String, Any>()
+    r.beginObject()
+    while (r.hasNext()) {
+        val name = r.nextName()
+        require(name !in result && result.size < 8)
+        result[name] = when (r.peek()) {
+            JsonToken.BOOLEAN -> r.nextBoolean()
+            JsonToken.STRING -> r.nextString().also { text ->
+                require(text.codePoints().noneMatch {
+                    Character.isISOControl(it) || Character.getType(it) == Character.FORMAT.toInt() ||
+                        it in 0xd800..0xdfff || it == 0x2028 || it == 0x2029
+                })
+            }
+            JsonToken.NUMBER -> r.nextString().also { require(it.matches(positive)) }.toLong()
+            else -> error("Invalid value")
+        }
+    }
+    r.endObject()
+    require(r.peek() == JsonToken.END_DOCUMENT)
+    result
+}
+
+internal enum class Phase(val title: String) {
+    OFF("未开启"), STARTING("正在准备安全连接"), LISTENING("等待电脑连接"),
+    HELLO("正在验证电脑"), PAIR("请核对绑定码"), BOUND("已绑定，等待申请"),
+    REQUEST("请审核本次申请"), ACTIVE("授权生效中"), PAUSED("已暂停"), CLOSING("正在结束")
+}
+
+/** Display name for a wire scope. Only "selfcheck"/"preview"/"control" ever reach here. */
+internal fun scopeTitle(scope: String): String = when (scope) {
+    "preview" -> "屏幕预览"
+    "control" -> "预览与人工输入"
+    else -> "链路自检"
+}
+
+internal enum class Choice { PAIR, ALLOW, DENY, PAUSE, STOP, FORGET }
+
+internal data class ViewState(
+    val phase: Phase = Phase.OFF,
+    val host: String = "",
+    val code: String = "",
+    val target: String = "",
+    val scope: String = "selfcheck",
+    val until: Long = 0,
+    val note: String = "",
+    val revision: String = UUID.randomUUID().toString()
+)
+
+/** Single-owner state machine. The service serializes network and user events. */
+internal class Protocol(
+    private val phonePin: String,
+    private val hostPin: String,
+    private val model: String,
+    private val pin: () -> String?,
+    private val save: (String?) -> Unit,
+    private val output: (String) -> Unit,
+    private val changed: (ViewState) -> Unit,
+    since: Long,
+    private val androidVersion: String
+) {
+    private var sid = ""
+    private var sent = 0L
+    private var received = 0L
+    private var grant: String? = null
+    private var lastPing = since
+    private var nextPing = Long.MAX_VALUE
+    var state = ViewState(Phase.HELLO, until = since + TIMEOUT)
+        private set
+    val ended get() = state.phase == Phase.CLOSING
+
+    private fun send(type: String, vararg fields: Pair<String, Any>) {
+        val data = JsonObject()
+        data.addProperty("v", 1)
+        data.addProperty("type", type)
+        data.addProperty("sid", sid)
+        data.addProperty("seq", ++sent)
+        for ((key, value) in fields) when (value) {
+            is String -> data.addProperty(key, value)
+            is Long -> data.addProperty(key, value)
+            else -> error("Invalid outbound value")
+        }
+        output(data.toString())
+    }
+
+    private fun move(phase: Phase, until: Long, host: String = state.host,
+                     code: String = "", target: String = state.target, scope: String = state.scope,
+                     note: String = "") {
+        state = ViewState(phase, host, code, target, scope, until, note)
+        changed(state)
+    }
+
+    private fun finish(type: String, note: String) {
+        grant = null
+        move(Phase.CLOSING, 0, note = note)
+        if (sid.isNotEmpty()) send(type)
+    }
+
+    private fun bind(now: Long, host: String) {
+        move(Phase.BOUND, now + APPROVAL, host)
+        send("bound", "model" to model)
+    }
+
+    private fun valid(now: Long): Boolean {
+        if (ended) return false
+        if (now - lastPing >= TIMEOUT) {
+            finish("expired", "连接超时，已停止。请检查电脑端连接。")
+        } else if (now >= state.until) {
+            finish("expired", "会话已到期，请重新连接。")
+        }
+        return !ended
+    }
+
+    fun tick(now: Long) {
+        if (valid(now) && now >= nextPing) {
+            send("ping")
+            nextPing = now + HEARTBEAT
+        }
+    }
+
+    private fun pause() {
+        require(state.phase == Phase.ACTIVE || state.phase == Phase.PAUSED)
+        grant = null
+        move(Phase.PAUSED, state.until)
+    }
+
+    private fun forget() {
+        save(null)
+        finish("forgotten", "本机绑定已清除。请另行在无线调试中忘记电脑。")
+    }
+
+    fun choose(action: Choice, revision: String, now: Long) {
+        if (ended) return
+        if (action == Choice.STOP) return finish("stopped", "已停止，未保留本次授权。")
+        if (action == Choice.FORGET) return forget()
+        if (revision != state.revision || !valid(now)) return
+        when (action) {
+            Choice.PAIR -> if (state.phase == Phase.PAIR) {
+                save(hostPin)
+                bind(now, state.host)
+            }
+            Choice.ALLOW -> if (state.phase == Phase.REQUEST) {
+                val token = UUID.randomUUID().toString()
+                grant = token
+                move(Phase.ACTIVE, now + TTL * 1000)
+                send("granted", "target" to state.target, "scope" to state.scope,
+                    "actor" to "human", "ttl" to TTL, "grant" to token)
+            }
+            Choice.DENY -> if (state.phase in setOf(Phase.REQUEST, Phase.PAIR)) {
+                finish("denied", "已拒绝本次请求。")
+            }
+            Choice.PAUSE -> if (state.phase == Phase.ACTIVE) {
+                pause()
+                send("paused")
+            }
+            else -> Unit
+        }
+    }
+
+    fun receive(line: String, now: Long) {
+        if (!valid(now)) return
+        val data = parse(line)
+        fun fields(vararg extra: String) = require(data.keys == setOf("v", "type", "sid", "seq", *extra))
+        require(data["v"] == 1L && data["seq"] == ++received)
+        if (state.phase == Phase.HELLO) {
+            fields("host", "known")
+            require(data["type"] == "hello" && data["known"] is Boolean)
+            val host = data["host"] as String
+            require(host.isNotBlank() && host.length <= 128)
+            val session = data["sid"] as String
+            require(UUID.fromString(session).toString().equals(session, ignoreCase = true))
+            val saved = pin()
+            require(saved == null || saved == hostPin)
+            sid = session
+            lastPing = now
+            nextPing = now + HEARTBEAT
+            if (saved == hostPin && data["known"] == true) bind(now, host) else {
+                val code = digest("dsh-v1|$sid|$hostPin|$phonePin".toByteArray()).take(8).uppercase()
+                move(Phase.PAIR, now + APPROVAL, host, code)
+                send("pairing", "model" to model)
+            }
+            return
+        }
+        require(data["sid"] == sid)
+        when (data["type"]) {
+            "ping" -> { fields(); lastPing = now }
+            "stop" -> { fields(); finish("stopped", "电脑端已结束会话。") }
+            "forget" -> { fields(); require(pin() == hostPin); forget() }
+            "paused" -> { fields(); pause() }
+            "request" -> {
+                fields("target", "actor", "scope", "ttl")
+                val scope = data["scope"]
+                require(state.phase == Phase.BOUND && data["actor"] == "human" && data["ttl"] == TTL &&
+                    (scope == "selfcheck" || scope == "preview" || scope == "control"))
+                val target = data["target"] as String
+                require(target.length <= 255 && target.matches(packageName))
+                move(Phase.REQUEST, now + APPROVAL, target = target, scope = scope as String)
+            }
+            "check" -> {
+                fields("grant")
+                val token = requireNotNull(grant)
+                require(state.phase == Phase.ACTIVE && state.scope == "selfcheck" && data["grant"] == token)
+                send("checked", "grant" to token, "ref" to received, "android" to androidVersion)
+            }
+            else -> error("Unknown frame")
+        }
+    }
+
+}

@@ -1,0 +1,21 @@
+node_modules/
+.local/
+*.dpapi
+*.jks
+*.p12
+*.keystore
+*.idsig
+android/.gradle/
+android/.kotlin/
+android/.idea/
+android/local.properties
+android/**/build/
+android/build/
+dist/
+
+# Local notes, backups and other test apps
+/NEXT.md
+/client.prev.js
+*.bak-gbk
+/apk/*.apk
+!/apk/DSH-Android-Assistant-0.2.0-test.apk

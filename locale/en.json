@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Android device assistant",
+    "description": "Connect an Android 11+ test device to this Windows PC over wireless debugging or USB. Approve one mode on the phone for up to 15 minutes: link check, view only, or view and manual control. Screen snapshots can include other apps. Stop at any time; stopping does not revoke Android debugging trust."
+  }
+}

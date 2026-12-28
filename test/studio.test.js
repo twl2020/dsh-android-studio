@@ -1,0 +1,661 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Studio } from '../lib/studio.js'
+import { Session } from '../lib/session.js'
+import { EventEmitter } from 'node:events'
+
+// Regression tests for the session-feedback closure (DEVELOPMENT.md T01/T03):
+// the end reason must survive a device refresh, and a failed tunnel release
+// must be visible. These drive the real Studio controller with fake transports;
+// no ADB, TLS or phone is touched.
+
+const SERIAL = 'R58M123ABCD'
+const PIN = 'a'.repeat(64)
+
+function fakeStore() {
+  return {
+    readRecord: async () => undefined,
+    modifyRecord: async (name, fn) => fn(undefined),
+  }
+}
+
+function fakeAdb() {
+  return {
+    version: async () => '1.0.41',
+    list: async () => [{ serial: SERIAL, model: 'Pixel_8', kind: 'usb', state: 'device', id: '42', helper: 'verified' }],
+    dispose: async () => {},
+  }
+}
+
+function makeStudio() {
+  const studio = new Studio({
+    store: fakeStore(),
+    adb: fakeAdb(),
+    getRelease: async () => ({ meta: { packageName: 'dev.dsh.androidassistant', version: '0.1.0', sha256: 'b'.repeat(64), signer: 'c'.repeat(64) }, read: async () => Buffer.alloc(0) }),
+    windows: true,
+    now: () => 0,
+  })
+  studio.version = '1.0.41'
+  studio.apk = { meta: { packageName: 'dev.dsh.androidassistant', version: '0.1.0' } }
+  return studio
+}
+
+// A minimal ended-session entry. `end()` only needs the tunnel, the session's
+// `saving` promise and the stable serial captured at start time.
+function fakeEntry(key, { closeFails = false } = {}) {
+  return {
+    key, serial: SERIAL, view: 'view', pin: PIN, seen: 0, nonce: 'n',
+    device: { serial: SERIAL, id: '42', state: 'device' },
+    tunnel: { close: async () => { if (closeFails) throw new Error('forward stuck') } },
+    session: { saving: Promise.resolve(), snapshot: () => null, live: () => false },
+  }
+}
+
+test('P1: end reason keeps the stable serial and survives a re-keying refresh', async () => {
+  const studio = makeStudio()
+  await studio.scan()
+  const first = studio.snapshot('view')
+  assert.equal(first.devices[0].serial, SERIAL, 'device summary exposes the stable serial')
+  const firstKey = first.devices[0].key
+
+  const entry = fakeEntry(firstKey)
+  studio.active = entry
+  studio.end(entry, 'denied')
+  await studio.cleaning
+
+  const ended = studio.snapshot('view')
+  assert.equal(ended.active, undefined)
+  assert.equal(ended.last.reason, 'denied')
+  assert.equal(ended.last.serial, SERIAL, 'last outcome is bound to the serial, not the transient key')
+
+  // A refresh re-issues every device key and clears the UI selection. The
+  // outcome must still be matchable to the same physical phone by serial.
+  await studio.scan()
+  const refreshed = studio.snapshot('view')
+  assert.notEqual(refreshed.devices[0].key, firstKey, 'refresh really re-keys the device')
+  assert.equal(refreshed.devices[0].serial, SERIAL)
+  assert.equal(refreshed.last.serial, refreshed.devices[0].serial, 'UI can still match the end reason after refresh')
+  assert.equal(refreshed.last.reason, 'denied')
+})
+
+test('P2: a failed tunnel release is surfaced, then cleared by a fresh scan', async () => {
+  const studio = makeStudio()
+  await studio.scan()
+  const key = studio.snapshot('view').devices[0].key
+
+  const entry = fakeEntry(key, { closeFails: true })
+  studio.active = entry
+  studio.end(entry, 'stopped')
+  await studio.cleaning
+
+  assert.equal(studio.snapshot('view').warning, 'tunnel', 'release failure is visible in the snapshot')
+  assert.equal(studio.snapshot('view').last.reason, 'stopped')
+
+  await studio.scan()
+  assert.equal(studio.snapshot('view').warning, undefined, 'a fresh discovery clears the stale release warning')
+})
+
+test('P2: a clean release raises no warning', async () => {
+  const studio = makeStudio()
+  await studio.scan()
+  const key = studio.snapshot('view').devices[0].key
+  const entry = fakeEntry(key)
+  studio.active = entry
+  studio.end(entry, 'stopped')
+  await studio.cleaning
+  assert.equal(studio.snapshot('view').warning, undefined)
+})
+
+test('T03: a watchdog absence stop is labelled panel-left-timeout, a manual stop stays stopped', async () => {
+  const studio = makeStudio()
+  await studio.scan()
+  const key = studio.snapshot('view').devices[0].key
+  const entry = fakeEntry(key)
+  entry.autoStop = 'timeout'
+  studio.active = entry
+  studio.end(entry, 'stopped')
+  await studio.cleaning
+  assert.equal(studio.snapshot('view').last.reason, 'panel-left-timeout')
+
+  await studio.scan()
+  const manual = fakeEntry(studio.snapshot('view').devices[0].key)
+  studio.active = manual
+  studio.end(manual, 'stopped')
+  await studio.cleaning
+  assert.equal(studio.snapshot('view').last.reason, 'stopped')
+})
+
+test('T03: leaving before the session can pause is still a panel-left stop', async () => {
+  const studio = makeStudio()
+  await studio.scan()
+  const key = studio.snapshot('view').devices[0].key
+  const entry = fakeEntry(key)
+  // A session in a pre-active phase cannot be paused, so the leave closes it.
+  entry.session.phase = 'bound'
+  entry.session.stop = function stop(via) {
+    this.stopVia = via
+    studio.end(entry, 'stopped')
+  }
+  studio.active = entry
+  studio.abandon(entry)
+  assert.equal(entry.session.stopVia, 'absent', 'the leave, not a user action, stopped it')
+  await studio.cleaning
+  assert.equal(studio.snapshot('view').last.reason, 'panel-left')
+})
+
+// V0.2a preview: the frame must exist and be fresh before any input is sent.
+const VIEW = '11111111-1111-4111-8111-111111111111'
+
+function previewStudio({ png = 2400 /* height of a 1080×2400 frame */, scope = 'control' } = {}) {
+  const studio = makeStudio()
+  studio.rows = []
+  const calls = []
+  const recorded = [], pulled = [], erased = []
+  studio.adb = {
+    ...fakeAdb(),
+    frame: async () => {
+      const head = Buffer.alloc(33)
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(head, 0)
+      head.writeUInt32BE(13, 8); head.write('IHDR', 12, 'ascii')
+      head.writeUInt32BE(1080, 16); head.writeUInt32BE(png, 20)
+      return head
+    },
+    rotation: async () => 1,
+    focus: async () => 'com.miui.home/.launcher',
+    input: async (device, action, argv) => { calls.push({ device, action, argv }) },
+    inspect: async () => 'verified',
+    // V0.3 recording never streams to the browser: it writes on the phone,
+    // pulls the MP4 and deletes the phone copy.
+    record: async (device, signal, file, seconds) => { recorded.push({ file, seconds }); return { bytes: 4096 } },
+    pull: async (device, signal, remote, local) => { pulled.push({ remote, local }); return { bytes: 4096 } },
+    erase: async (device, file) => { erased.push(file) },
+    packages: async () => ['com.example.one', 'com.example.two'],
+    launch: async (device, pkg) => { calls.push({ device, action: 'launch', argv: [pkg] }) },
+    forceStop: async (device, pkg) => { calls.push({ device, action: 'stop', argv: [pkg] }) },
+    uninstall: async (device, pkg) => { calls.push({ device, action: 'uninstall', argv: [pkg] }) },
+    installApk: async (device, file) => { calls.push({ device, action: 'install', argv: [file] }) },
+    pullFile: async (device, signal, remote, local) => {
+      calls.push({ device, action: 'pull', argv: [remote, local] })
+      await writeFile(local, Buffer.alloc(8))
+      return { bytes: 8 }
+    },
+    logcat: async (device, signal, limit, filter, level) => {
+      calls.push({ device, action: 'logcat', argv: [String(limit), filter, level ?? ''] })
+      return { text: 'line one\nFATAL EXCEPTION: main\n', lines: 2 }
+    },
+    perf: async (device, signal, pkg) => {
+      calls.push({ device, action: 'perf', argv: [pkg] })
+      return { pkg, pssKb: 120345, cpuPct: 12.5, frames: { rendered: 600, janky: 24, p95: 21 },
+        frameMs: { samples: 600, p50: 6, p90: 12, p99: 21 } }
+    },
+    memory: async (device, signal, pkg) => { calls.push({ device, action: 'memory', argv: [pkg] }); return 120345 },
+    health: async device => {
+      calls.push({ device, action: 'health', argv: [] })
+      return { release: '13', sdk: 33, battery: 64, totalMb: 1000, freeMb: 400 }
+    },
+    startup: async (device, signal, pkg) => {
+      calls.push({ device, action: 'startup', argv: [pkg] })
+      return { totalMs: 812, waitMs: 900 }
+    },
+  }
+  const session = {
+    sid: 'sid-1', phase: 'active', saving: Promise.resolve(),
+    scope, grant: 'fixture', lease: new AbortController(),
+    live: () => true, snapshot: () => ({ sid: 'sid-1', phase: 'active' }),
+  }
+  // seen must be current: download() runs the watchdog, which ages an old
+  // timestamp into an absence stop.
+  studio.active = { key: 'key-1', view: VIEW, session, seen: Date.now(),
+    device: { serial: SERIAL, id: '42', state: 'device' } }
+  studio.records = join(tmpdir(), `dsh-records-${randomUUID()}`)
+  studio.files = join(tmpdir(), `dsh-files-${randomUUID()}`)
+  studio.apks = join(tmpdir(), `dsh-apks-${randomUUID()}`)
+  studio.cases = join(tmpdir(), `dsh-cases-${randomUUID()}`)
+  return { studio, calls, recorded, pulled, erased }
+}
+
+test('P2: preview issues one ticket and records the frame geometry', async () => {
+  const { studio } = previewStudio()
+  const result = await studio.execute({ op: 'screen', view: VIEW, key: 'key-1', sid: 'sid-1' })
+  assert.equal(result.screen.width, 1080)
+  assert.equal(result.screen.height, 2400)
+  assert.equal(result.screen.rotation, 1, 'rotation is reported to the UI badge')
+  assert.match(result.screen.ticket, /^[0-9a-f-]{36}$/)
+})
+
+test('P3: a tap needs a fresh frame and is sent as device pixels', async () => {
+  const { studio, calls } = previewStudio()
+  const body = { op: 'tap', view: VIEW, key: 'key-1', sid: 'sid-1', nx: '0.5', ny: '0.25' }
+  await assert.rejects(studio.execute(body), /已过期/, 'no frame yet')
+  await studio.execute({ op: 'screen', view: VIEW, key: 'key-1', sid: 'sid-1' })
+  await studio.execute(body)
+  assert.deepEqual(calls[0], { device: { serial: SERIAL, id: '42', state: 'device' }, action: 'tap', argv: ['540', '600'] },
+    'ADB receives the validated handle, never a bare serial')
+  const swipe = { op: 'swipe', view: VIEW, key: 'key-1', sid: 'sid-1', nx: '0.5', ny: '0.8', tx: '0.5', ty: '0.2', duration: '300' }
+  await studio.execute(swipe)
+  assert.deepEqual(calls[1].argv, ['540', '1920', '540', '480', '300'])
+  await assert.rejects(studio.execute({ ...swipe, duration: '1' }), /滑动时长无效/)
+})
+
+test('P4: keys and text are validated before they reach ADB', async () => {
+  const { studio, calls } = previewStudio()
+  await studio.execute({ op: 'screen', view: VIEW, key: 'key-1', sid: 'sid-1' })
+  await studio.execute({ op: 'key', view: VIEW, key: 'key-1', sid: 'sid-1', name: 'HOME' })
+  await studio.execute({ op: 'text', view: VIEW, key: 'key-1', sid: 'sid-1', text: 'hi there' })
+  assert.deepEqual(calls.map(call => [call.action, call.argv]), [['keyevent', ['HOME']], ['text', ['hi%sthere']]])
+  await assert.rejects(studio.execute({ op: 'key', view: VIEW, key: 'key-1', sid: 'sid-1', name: 'POWER' }), /不支持该按键/)
+  await assert.rejects(studio.execute({ op: 'text', view: VIEW, key: 'key-1', sid: 'sid-1', text: '中文' }), /只支持/)
+})
+
+test('P5: input is refused unless the session is active', async () => {
+  const { studio } = previewStudio()
+  studio.active.session.phase = 'paused'
+  await assert.rejects(studio.execute({ op: 'screen', view: VIEW, key: 'key-1', sid: 'sid-1' }), /尚未授权/)
+  await assert.rejects(studio.execute({ op: 'tap', view: VIEW, key: 'key-1', sid: 'sid-1', nx: '0.5', ny: '0.5' }),
+    /尚未授权/)
+})
+
+test('P6: the GET ticket hands the same PNG out exactly once', async () => {
+  const { studio } = previewStudio()
+  await assert.rejects(async () => studio.shot('00000000-0000-4000-8000-000000000000'), /已失效/)
+  const { screen } = await studio.execute({ op: 'screen', view: VIEW, key: 'key-1', sid: 'sid-1' })
+  const png = studio.shot(screen.ticket)
+  assert.equal(png[0], 0x89, 'the browser receives a real PNG')
+  assert.throws(() => studio.shot(screen.ticket), /已失效/, 'a replayed ticket is refused')
+})
+
+const base = { view: VIEW, key: 'key-1', sid: 'sid-1' }
+for (const scope of ['selfcheck', 'preview', 'control']) {
+  test(`controller → phone receipt → pause: ${scope}`, async () => {
+    const { studio, calls } = previewStudio()
+    const socket = new EventEmitter()
+    const sent = []
+    socket.write = data => { sent.push(JSON.parse(data)); return true }
+    socket.destroy = () => {}
+    const session = studio.active.session = new Session({ socket, hostPin: PIN, pin: PIN, host: 'test',
+      known: true, remember: async () => ({ id: 'fixture' }), onEnd() {}, now: () => 0 })
+    session.accept({ type: 'bound', model: 'test' })
+    await session.saving
+    studio.active.nonce = 'nonce'
+    const args = { ...base, sid: session.sid }
+    const request = { ...args, op: 'request', target: 'dev.dsh.androidassistant' }
+    await assert.rejects(studio.execute(request), /格式/)
+    await studio.execute({ ...request, scope })
+    assert.equal(sent[0].scope, scope)
+    await assert.rejects(studio.execute({ ...args, op: 'screen' }), /未授权/)
+    session.accept({ ...sent[0], type: 'granted', grant: VIEW })
+    const snapshot = studio.snapshot(VIEW).active
+    assert.equal(snapshot.scope, scope)
+    assert.equal(snapshot.grant, undefined)
+    assert.equal(snapshot.nonce, scope === 'selfcheck' ? 'nonce' : undefined)
+    if (scope === 'selfcheck') {
+      await studio.execute({ ...args, op: 'check', nonce: 'nonce' })
+      assert.equal(sent.at(-1).type, 'check')
+      await assert.rejects(studio.execute({ ...args, op: 'screen' }), /未授权/)
+    } else {
+      await assert.rejects(studio.execute({ ...args, op: 'check', nonce: 'nonce' }), /未授权/)
+      await studio.execute({ ...args, op: 'screen' })
+      assert.ok(studio.active.shot)
+      if (scope === 'control') {
+        await studio.execute({ ...args, op: 'key', name: 'RECENTS' })
+        assert.deepEqual(calls[0].argv, ['KEYCODE_APP_SWITCH'])
+      }
+    }
+    session.accept({ type: 'paused' })
+    assert.equal(studio.active.shot, undefined)
+    assert.equal(studio.active.frame, undefined)
+    await assert.rejects(studio.execute({ ...args, op: 'text', text: 'test' }), /未授权/)
+    await assert.rejects(studio.execute({ ...request, scope: 'control' }), /授权状态/)
+  })
+}
+
+test('live gestures require current stream, fresh bytes, control and unchanged geometry', async () => {
+  const { studio, calls } = previewStudio()
+  let rotation = '0', received
+  studio.adb.display = async () => ({ width: 1280, height: 2772, rotation })
+  studio.adb.video = (_, task, release, tick) => { received = tick; task.addEventListener('abort', release) }
+  await studio.execute({ ...base, op: 'video', stream: VIEW })
+  const gesture = { ...base, op: 'videoGesture', stream: VIEW, width: '1280', height: '2772', nx: '0.5000', ny: '0.5000', tx: '0.5000', ty: '0.5000' }
+  await assert.rejects(studio.execute(gesture))
+  received()
+  for (const change of [{ stream: 'old' }, { width: '720' }, { nx: '' }, { ty: '1.1000' }]) await assert.rejects(studio.execute({ ...gesture, ...change }))
+  studio.active.session.scope = 'preview'
+  await assert.rejects(studio.execute(gesture), /授权/)
+  studio.active.session.scope = 'control'
+  await studio.execute(gesture)
+  assert.deepEqual(calls[0].argv, ['640','1386'])
+  await studio.execute({ ...gesture, ty: '1.0000' })
+  assert.deepEqual(calls[1].argv, ['640','1386','640','2771','280'])
+  rotation = '2'
+  await assert.rejects(studio.execute(gesture), /方向/)
+  assert.equal(calls.length, 2)
+})
+
+test('live hold presses in place and the wheel scrolls a quarter screen', async () => {
+  const { studio, calls } = previewStudio()
+  let received
+  studio.adb.display = async () => ({ width: 1280, height: 2772, rotation: '0' })
+  studio.adb.video = (_, task, release, tick) => { received = tick; task.addEventListener('abort', release) }
+  await studio.execute({ ...base, op: 'video', stream: VIEW })
+  received()
+  const at = { ...base, stream: VIEW, width: '1280', height: '2772', nx: '0.5000', ny: '0.5000' }
+  await studio.execute({ ...at, op: 'videoHold' })
+  assert.deepEqual(calls[0].argv, ['640','1386','640','1386','900'])
+  await studio.execute({ ...at, op: 'videoWheel', dir: 'down' })
+  assert.deepEqual(calls[1].argv, ['640','1386','640', String(1386 - 693), '160'])
+  await studio.execute({ ...at, op: 'videoWheel', dir: 'up' })
+  assert.deepEqual(calls[2].argv, ['640','1386','640', String(1386 + 693), '160'])
+  await studio.execute({ ...at, op: 'videoWheel', dir: 'down', ny: '1.0000' })
+  assert.deepEqual(calls[3].argv, ['640', String(2771), '640', String(2771 - 693), '160'])
+  for (const change of [{ dir: 'sideways' }, { dir: undefined }, { nx: '2.0000' }]) {
+    await assert.rejects(studio.execute({ ...at, op: 'videoWheel', dir: 'up', ...change }))
+  }
+  await assert.rejects(studio.execute({ ...at, op: 'videoHold', stream: 'old' }))
+  await assert.rejects(studio.execute({ ...at, op: 'videoHold', width: '720' }))
+  assert.equal(calls.length, 4)
+  assert.equal(studio.active.video.pressing, false)
+})
+
+test('a rotated phone re-syncs live geometry instead of ending the stream', async () => {
+  const { studio, calls } = previewStudio()
+  let size = { width: 1280, height: 2772, rotation: '0' }
+  let received
+  studio.adb.display = async () => ({ ...size })
+  studio.adb.video = (_, task, release, tick) => { received = tick; task.addEventListener('abort', release) }
+  await studio.execute({ ...base, op: 'video', stream: VIEW })
+  received()
+  const gesture = { ...base, op: 'videoGesture', stream: VIEW, nx: '0.5000', ny: '0.5000', tx: '0.5000', ty: '0.5000' }
+  const portrait = { ...gesture, width: '1280', height: '2772' }
+  await studio.execute(portrait)
+  assert.deepEqual(calls.at(-1).argv, ['640', '1386'])
+  size = { width: 2772, height: 1280, rotation: '1' }
+  // The frame decoded before the turn no longer matches; nothing is dispatched.
+  await assert.rejects(studio.execute(portrait), /方向/)
+  assert.equal(calls.length, 1)
+  // The next segment brings a landscape frame, and gestures land again.
+  await studio.execute({ ...gesture, width: '2772', height: '1280' })
+  assert.deepEqual(calls.at(-1).argv, ['1386', '640'])
+  assert.deepEqual(studio.active.video.display, size)
+})
+
+test('live video requires a preview grant, enforces one reader and honours lease abort', async () => {
+  const { studio } = previewStudio()
+  const request = { ...base, op: 'video', stream: VIEW }
+  const session = studio.active.session
+  session.scope = 'selfcheck'
+  await assert.rejects(studio.execute(request), /未授权/)
+  session.scope = 'control'
+  let signal
+  studio.adb.video = (_, task, release) => {
+    signal = task
+    task.addEventListener('abort', release)
+    return new ReadableStream()
+  }
+  await studio.execute(request)
+  await assert.rejects(studio.execute(request), /投屏/)
+  // Keys stay available on a live stream, but never inside a running gesture.
+  studio.active.video.pressing = true
+  await assert.rejects(studio.execute({ ...base, op: 'key', name: 'HOME' }), /触控/)
+  studio.active.video.pressing = false
+  await studio.execute({ ...base, op: 'key', name: 'HOME' })
+  await studio.execute({ ...request, op: 'endVideo', stream: 'old' })
+  assert.equal(signal.aborted, false)
+  await studio.execute({ ...request, op: 'endVideo' })
+  assert.equal(signal.aborted, true)
+  await studio.execute(request)
+  session.lease.abort()
+  assert.equal(signal.aborted, true)
+  assert.equal(studio.active.video, undefined)
+})
+
+for (const scope of [undefined, 'selfcheck', 'preview', 'unknown']) {
+  test(`scope ${scope}: reject every input before dispatch`, async () => {
+    const { studio, calls } = previewStudio()
+    studio.active.session.scope = scope
+    if (scope === 'preview') {
+      const { screen } = await studio.execute({ ...base, op: 'screen' })
+      assert.equal(studio.shot(screen.ticket)[0], 0x89)
+    } else {
+      studio.adb.frame = () => assert.fail('unexpected capture')
+      await assert.rejects(studio.execute({ ...base, op: 'screen' }), /未授权/)
+      assert.throws(() => studio.shot('unused'), /未授权/)
+    }
+    for (const input of [{ op: 'key', name: 'HOME' }, { op: 'text', text: 'abc' },
+      { op: 'tap', nx: '0', ny: '0' }, { op: 'swipe', nx: '0', ny: '0', tx: '1', ty: '1', duration: '300' }]) {
+      await assert.rejects(studio.execute({ ...base, ...input }), /未授权/)
+    }
+    assert.deepEqual(calls, [])
+  })
+}
+
+test('revocation during capture prevents metadata reads and ticket issuance', async () => {
+  const { studio } = previewStudio()
+  const entry = studio.active
+  studio.adb.rotation = () => assert.fail('revoked')
+  const pending = studio.execute({ ...base, op: 'screen' })
+  entry.session.lease.abort()
+  await assert.rejects(pending, /未授权/)
+  assert.equal(entry.shot, undefined)
+})
+
+test('paused grant cannot redeem a previously issued ticket or send keys', async () => {
+  const { studio, calls } = previewStudio()
+  const { screen } = await studio.execute({ ...base, op: 'screen' })
+  studio.active.session.phase = 'paused'
+  assert.throws(() => studio.shot(screen.ticket), /未授权/)
+  await assert.rejects(studio.execute({ ...base, op: 'key', name: 'HOME' }), /未授权/)
+  assert.deepEqual(calls, [])
+})
+
+test('V0.3 录屏：手机写文件、拉回本地并删除手机副本', async () => {
+  const { studio, recorded, pulled, erased } = previewStudio()
+  const out = await studio.execute({ op: 'record', view: VIEW, key: 'key-1', sid: 'sid-1', seconds: '5' })
+  assert.match(recorded[0].file, /^\/sdcard\/dsh-[0-9a-z]{8}\.mp4$/, 'writes one temp file on the phone')
+  assert.equal(recorded[0].seconds, 5)
+  assert.equal(pulled[0].remote, recorded[0].file)
+  assert.match(pulled[0].local, /sid-1-[0-9a-z]{8}\.mp4$/)
+  assert.deepEqual(out.recorded, { file: 'sid-1-' + pulled[0].local.slice(-12), seconds: 5, size: 4096 })
+  assert.equal(out.recording, false, 'the lease is released once the MP4 lands')
+  assert.deepEqual(erased, [recorded[0].file], 'the phone copy is always deleted')
+
+  const name = out.recorded.file
+  assert.equal(await studio.download('key-1', name), pulled[0].local, 'the recorded name is downloadable')
+  assert.throws(() => studio.download('key-2', name), /已结束/, 'another key cannot fetch it')
+  assert.throws(() => studio.download('key-1', '../' + name), /已清理/, 'a path is never a file name')
+  assert.throws(() => studio.download('key-1', 'sid-1-ffffffff.mp4'), /已清理/, 'an unknown name is refused')
+})
+
+test('V0.3 录屏：与投屏互斥，且非法时长不会启动 screenrecord', async () => {
+  const { studio, recorded } = previewStudio()
+  await assert.rejects(studio.execute({ op: 'record', view: VIEW, key: 'key-1', sid: 'sid-1', seconds: '0' }), /录制时长无效/)
+  await assert.rejects(studio.execute({ op: 'record', view: VIEW, key: 'key-1', sid: 'sid-1', seconds: '181' }), /录制时长无效/)
+  studio.active.video = { stream: 'one' }
+  await assert.rejects(studio.execute({ op: 'record', view: VIEW, key: 'key-1', sid: 'sid-1', seconds: '5' }), /先停止投屏/)
+  await assert.rejects(studio.execute({ op: 'video', view: VIEW, key: 'key-1', sid: 'sid-1', stream: 'two' }), /视频请求无效或已在投屏/)
+  delete studio.active.video
+  studio.active.record = { id: 'abcd1234', name: 'sid-1-abcd1234.mp4', abort: new AbortController() }
+  await assert.rejects(studio.execute({ op: 'video', view: VIEW, key: 'key-1', sid: 'sid-1', stream: 'three' }), /录制进行中/)
+  await assert.rejects(studio.execute({ op: 'record', view: VIEW, key: 'key-1', sid: 'sid-1', seconds: '5' }), /录制进行中/)
+  assert.deepEqual(recorded, [], 'no screenrecord was started by the rejected calls')
+})
+
+test('V0.3 录屏：拉取超时会清理手机副本并释放租约', async () => {
+  const { studio, erased } = previewStudio()
+  studio.adb.pull = async () => { throw new Error('拉取失败') }
+  await assert.rejects(studio.execute({ op: 'record', view: VIEW, key: 'key-1', sid: 'sid-1', seconds: '5' }), /拉取失败/)
+  assert.equal(studio.active.record, undefined, 'the recording flag is cleared on failure')
+  assert.equal(erased.length, 1, 'the phone copy is removed even when the pull fails')
+  assert.deepEqual(await readdir(studio.records), [], 'no half-written file is kept')
+})
+
+test('V0.3 应用：列表只要 preview，启动/停止/卸载/安装要 control', async () => {
+  const { studio, calls } = previewStudio()
+  const listed = await studio.execute({ op: 'listApps', view: VIEW, key: 'key-1', sid: 'sid-1' })
+  assert.deepEqual(listed.apps, ['com.example.one', 'com.example.two'])
+
+  await studio.execute({ op: 'appLaunch', view: VIEW, key: 'key-1', sid: 'sid-1', pkg: 'com.example.one' })
+  await studio.execute({ op: 'appStop', view: VIEW, key: 'key-1', sid: 'sid-1', pkg: 'com.example.two' })
+  await studio.execute({ op: 'appUninstall', view: VIEW, key: 'key-1', sid: 'sid-1', pkg: 'com.example.two' })
+  assert.deepEqual(calls.map(call => call.action), ['launch', 'stop', 'uninstall'])
+
+  const preview = previewStudio({ scope: 'preview' })
+  assert.deepEqual((await preview.studio.execute({ op: 'listApps', view: VIEW, key: 'key-1', sid: 'sid-1' })).apps,
+    ['com.example.one', 'com.example.two'], 'preview may read the list')
+  for (const op of ['appLaunch', 'appStop', 'appUninstall']) {
+    await assert.rejects(preview.studio.execute({ op, view: VIEW, key: 'key-1', sid: 'sid-1', pkg: 'com.example.one' }),
+      /仅允许|授权范围|控制/, `${op} must not run under preview`)
+  }
+  assert.deepEqual(preview.calls, [], 'nothing reached ADB')
+
+  const selfcheck = previewStudio({ scope: 'selfcheck' })
+  await assert.rejects(selfcheck.studio.execute({ op: 'listApps', view: VIEW, key: 'key-1', sid: 'sid-1' }),
+    /授权范围不允许/)
+})
+
+test('V0.3 应用：安装包只能来自插件的 apk/ 目录', async () => {
+  const { studio, calls } = previewStudio()
+  await mkdir(studio.apks, { recursive: true })
+  await writeFile(join(studio.apks, 'demo-app.apk'), Buffer.alloc(2048))
+  await writeFile(join(studio.apks, 'empty.apk'), '')
+  const body = { op: 'appInstall', view: VIEW, key: 'key-1', sid: 'sid-1' }
+  await assert.rejects(studio.execute({ ...body, name: '../demo-app.apk' }), /文件名无效/)
+  await assert.rejects(studio.execute({ ...body, name: 'demo-app.txt' }), /文件名无效/)
+  await assert.rejects(studio.execute({ ...body, name: 'missing.apk' }), /不存在或为空/)
+  await assert.rejects(studio.execute({ ...body, name: 'empty.apk' }), /不存在或为空/)
+  await studio.execute({ ...body, name: 'demo-app.apk' })
+  assert.deepEqual(calls.map(call => call.action), ['install'])
+  assert.match(calls[0].argv[0], /demo-app\.apk$/)
+})
+
+test('V0.3 受限文件：只导出三个公共目录，落盘后可下载且随会话清理', async () => {
+  const { studio, calls } = previewStudio()
+  const body = { op: 'filePull', view: VIEW, key: 'key-1', sid: 'sid-1' }
+  await assert.rejects(studio.execute({ ...body, path: '/data/data/x/y' }), /只允许/)
+  await assert.rejects(studio.execute({ ...body, path: '/sdcard/Download/../../../etc/passwd' }), /只允许/)
+  const out = await studio.execute({ ...body, path: '/sdcard/Download/report.pdf' })
+  assert.deepEqual(out.file, { name: 'report.pdf', size: 8 })
+  assert.match(calls[0].argv[1], /sid-1[/\\]report\.pdf$/)
+  assert.equal(await studio.downloadFile('key-1', 'report.pdf'), calls[0].argv[1])
+  assert.throws(() => studio.downloadFile('other', 'report.pdf'), /已结束/)
+  assert.throws(() => studio.downloadFile('key-1', 'other.pdf'), /已清理/)
+  assert.throws(() => studio.downloadFile('key-1', '../../report.pdf'), /已清理/)
+  studio.end(studio.active, 'stopped')
+  await studio.cleaning
+  await assert.rejects(stat(calls[0].argv[1]), 'the exported copy goes away with the session')
+})
+
+test('V0.5 日志导出：落盘、可下载、行数与过滤词受校验', async () => {
+  const { studio, calls } = previewStudio()
+  const body = { op: 'logcat', view: VIEW, key: 'key-1', sid: 'sid-1', lines: '500', filter: 'AndroidRuntime', level: '' }
+  const out = await studio.execute(body)
+  assert.match(out.log.name, /^logcat-[\dT-]+\.txt$/)
+  assert.equal(out.log.lines, 2)
+  assert.equal(out.log.size, Buffer.byteLength('line one\nFATAL EXCEPTION: main\n'))
+  assert.deepEqual(calls[0].argv, ['500', 'AndroidRuntime', ''])
+  const local = studio.downloadFile('key-1', out.log.name)
+  assert.match(local, /sid-1[/\\]logcat-/)
+
+  await assert.rejects(studio.execute({ ...body, lines: '50' }), /日志行数无效/)
+  await assert.rejects(studio.execute({ ...body, lines: '9000' }), /日志行数无效/)
+  await assert.rejects(studio.execute({ ...body, filter: 'rm -rf /' }), /过滤词无效/)
+  await assert.rejects(studio.execute({ ...body, level: 'X' }), /日志级别无效/)
+
+  // 只留警告与更严重的日志时，级别原样透传给 adb。
+  const warn = await studio.execute({ ...body, filter: '', level: 'W' })
+  assert.equal(warn.log.level, 'W')
+  assert.equal(calls.at(-1).argv[2], 'W')
+
+  const preview = previewStudio({ scope: 'preview' })
+  await assert.rejects(preview.studio.execute(body), /仅允许|授权范围|控制/)
+})
+
+test('V0.5 性能快照：控制权下读取，返回内存与帧摘要', async () => {
+  const { studio } = previewStudio()
+  const out = await studio.execute({ op: 'perf', view: VIEW, key: 'key-1', sid: 'sid-1', pkg: 'com.example.one' })
+  assert.deepEqual(out.perf, { pkg: 'com.example.one', pssKb: 120345, cpuPct: 12.5,
+    frames: { rendered: 600, janky: 24, p95: 21 }, frameMs: { samples: 600, p50: 6, p90: 12, p99: 21 } })
+  await assert.rejects(studio.execute({ op: 'perf', view: VIEW, key: 'key-1', sid: 'sid-1', pkg: '-x' }), /包名无效/)
+})
+
+test('V0.5 设备信息：型号之外还给版本、电量与剩余存储', async () => {
+  const { studio, calls } = previewStudio()
+  const out = await studio.execute({ op: 'health', view: VIEW, key: 'key-1', sid: 'sid-1' })
+  assert.deepEqual(out.health, { release: '13', sdk: 33, battery: 64, totalMb: 1000, freeMb: 400 })
+  assert.equal(calls.at(-1).action, 'health')
+})
+
+test('V0.5 启动耗时：只测一次真实冷启动，实测值原样返回', async () => {
+  const { studio, calls } = previewStudio()
+  const out = await studio.execute({ op: 'startup', view: VIEW, key: 'key-1', sid: 'sid-1', pkg: 'com.example.one' })
+  assert.deepEqual(out.startup, { pkg: 'com.example.one', totalMs: 812, waitMs: 900 })
+  await assert.rejects(studio.execute({ op: 'startup', view: VIEW, key: 'key-1', sid: 'sid-1', pkg: 'a b' }), /包名无效/)
+  assert.equal(calls.at(-1).action, 'startup')
+})
+
+test('V0.5 内存趋势：连采四次，单点数值不编造', async () => {
+  const { studio, calls } = previewStudio()
+  const out = await studio.execute({ op: 'perfTrend', view: VIEW, key: 'key-1', sid: 'sid-1', pkg: 'com.example.one' })
+  assert.deepEqual(out.trend, { pkg: 'com.example.one', kb: [120345, 120345, 120345, 120345] })
+  assert.equal(calls.filter(call => call.action === 'memory').length, 4)
+})
+
+test('V0.5 回归用例：列出 cases/ 里的 JSON，跑完把报告写进会话目录', async () => {
+  const { studio } = previewStudio()
+  await mkdir(studio.cases, { recursive: true })
+  await writeFile(join(studio.cases, 'smoke.json'), JSON.stringify({
+    name: '冒烟用例',
+    steps: [{ do: 'key', name: 'HOME' }, { do: 'wait', ms: 10 }],
+  }))
+  // 非 JSON 文件不进入清单。
+  await writeFile(join(studio.cases, 'notes.txt'), 'x')
+
+  const listed = await studio.execute({ op: 'caseList', view: VIEW, key: 'key-1', sid: 'sid-1' })
+  assert.deepEqual(listed.cases, ['smoke.json'])
+
+  const out = await studio.execute({ op: 'caseRun', view: VIEW, key: 'key-1', sid: 'sid-1', file: 'smoke.json' })
+  assert.equal(out.report.ok, true)
+  assert.equal(out.report.conclusion, 'passed')
+  assert.equal(out.report.passed, 2)
+  assert.equal(out.report.total, 2)
+  assert.match(out.file.name, /^report-[\dT-]+\.json$/)
+  assert.ok(out.file.size > 0)
+
+  const saved = JSON.parse(await readFile(studio.downloadFile('key-1', out.file.name), 'utf8'))
+  assert.equal(saved.name, '冒烟用例')
+  assert.deepEqual(saved.steps.map(row => row.do), ['key', 'wait'])
+
+  // 路径与文件名都受白名单约束，绝不允许跳出 cases/。
+  const body = { op: 'caseRun', view: VIEW, key: 'key-1', sid: 'sid-1', file: '../x.json' }
+  await assert.rejects(studio.execute(body), /用例文件名无效/)
+  const missing = { ...body, file: 'nope.json' }
+  await assert.rejects(studio.execute(missing), /没有找到这个用例文件/)
+})
+
+test('V0.5 用例证据：截图进会话目录，报告可回取，取消不谎报通过', async () => {
+  const { studio } = previewStudio()
+  await mkdir(studio.cases, { recursive: true })
+  await writeFile(join(studio.cases, 'shot.json'), JSON.stringify({
+    name: '证据用例', steps: [{ do: 'screenshot', as: 'home' }, { do: 'wait', ms: 10 }],
+  }))
+  const out = await studio.execute({ op: 'caseRun', view: VIEW, key: 'key-1', sid: 'sid-1', file: 'shot.json' })
+  assert.equal(out.report.conclusion, 'passed')
+  const [shot] = out.report.evidence
+  assert.match(shot.file, /^home-[\dT-]+\.png$/)
+  assert.equal(shot.index, 0)
+  assert.match(studio.downloadFile('key-1', shot.file), /sid-1[/\\]home-/)
+
+  // 报告回取不再跑一遍用例。
+  const back = await studio.execute({ op: 'caseReport', view: VIEW, key: 'key-1', sid: 'sid-1' })
+  assert.equal(back.report.conclusion, 'passed')
+  assert.equal(back.file.name, out.file.name)
+  const fresh = previewStudio().studio
+  await assert.rejects(fresh.execute({ op: 'caseReport', view: VIEW, key: 'key-1', sid: 'sid-1' }), /还没有跑过用例/)
+
+  await assert.rejects(
+    studio.execute({ op: 'caseRun', view: VIEW, key: 'key-1', sid: 'sid-1', file: 'shot.json', level: 'W' }),
+    /请求格式不正确/)
+})

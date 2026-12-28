@@ -1,0 +1,30 @@
+{
+  "name": "@local/dsh-android-studio",
+  "version": "0.2.0",
+  "description": "Android device assistant for DSH: USB and wireless onboarding, phone consent and connection diagnostics.",
+  "private": true,
+  "type": "module",
+  "engines": { "dsh": "^0.3.0-rc.2", "node": ">=22.12" },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": ["index.js", "lib/*.js", "client.js", "locale/*.json", "icon.svg", "cordis.patch.yml", "apk/release.json", "apk/DSH-Android-Assistant-0.2.0-test.apk"],
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": ["@deepseek-ai/dsh-client-connection", "@deepseek-ai/dsh-client-locale", "@deepseek-ai/dsh-client-ui-layout", "@deepseek-ai/dsh-client-ui-sidebar"]
+    }
+  },
+  "devDependencies": { "esbuild": "0.25.12" },
+  "scripts": {
+    "build": "node scripts/build-client.mjs",
+    "sign:test": "node scripts/sign-test.mjs",
+    "test": "node --test test/*.test.js",
+    "test:interop": "node --test test/interop.mjs"
+  }
+}

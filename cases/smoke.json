@@ -1,0 +1,12 @@
+{
+  "name": "桌面冒烟",
+  "steps": [
+    { "do": "key", "name": "HOME" },
+    { "do": "wait", "ms": 800 },
+    { "do": "screenshot", "as": "home" },
+    { "do": "swipe", "x": 640, "y": 2200, "toX": 640, "toY": 900, "ms": 300 },
+    { "do": "wait", "ms": 800 },
+    { "do": "screenshot", "as": "after-swipe" },
+    { "do": "key", "name": "HOME" }
+  ]
+}
