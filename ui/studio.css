@@ -159,3 +159,12 @@
   .dsa-steps span { gap: 4px; font-size: 11px; }
   .dsa-pills { display: flex; margin: 5px 0 0; gap: 10px; }
 }
+
+.dsa-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 12px; }
+.dsa-tab { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; }
+.dsa-tab[data-on="true"] { border-color: var(--accent); color: var(--text); background: var(--accent-soft, rgba(90,140,255,.12)); }
+.dsa-tab small { color: var(--muted); font-size: 11px; }
+.dsa-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--line); }
+.dsa-dot[data-phase="active"] { background: #35c26b; }
+.dsa-dot[data-phase="waiting"] { background: #d9a142; }
+

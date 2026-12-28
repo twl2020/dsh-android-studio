@@ -2009,7 +2009,177 @@ function useStudio() {
 }
 
 // ui/studio.css
-var studio_default = ".dsa {\n  --line: var(--dsw-alias-border-l1);\n  --edge: var(--dsw-alias-border-l2);\n  --paper: var(--dsw-alias-bg-base);\n  --panel: var(--dsw-alias-bg-layer-1);\n  --sub: var(--dsw-alias-bg-layer-2);\n  --ink: var(--dsw-alias-label-primary);\n  --muted: var(--dsw-alias-label-secondary);\n  --accent: var(--dsw-alias-brand-primary);\n  --good: var(--dsw-alias-state-success-primary);\n  --error: var(--dsw-alias-state-error-primary);\n  --tint: color-mix(in srgb, var(--accent) 9%, var(--panel));\n  --danger: color-mix(in srgb, var(--error) 10%, var(--panel));\n  color: var(--ink); background: var(--paper); font: inherit; font-size: 14px; line-height: 1.55;\n  width: 100%; height: 100%; display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0;\n  container: dsa / inline-size; overflow-wrap: anywhere;\n}\n.dsa *, .dsa *::before, .dsa *::after { box-sizing: border-box; }\n.dsa svg { flex: none; }\n.dsa h1, .dsa h2, .dsa h3, .dsa p, .dsa ol, .dsa dl, .dsa dd { margin: 0; }\n.dsa h1, .dsa h2, .dsa h3 { font-weight: 600; line-height: 1.4; display: flex; align-items: center; gap: 9px; }\n.dsa h1 { font-size: 17px; }\n.dsa h2 { font-size: 16px; }\n.dsa h3 { font-size: 14px; }\n.dsa h1 > svg { color: var(--accent); }\n.dsa small, .dsa footer, .dsa-label, .dsa-env { color: var(--muted); font-size: 12px; font-weight: 400; }\n.dsa h1 small, .dsa h2 small { background: var(--sub); padding: 2px 7px; border-radius: 6px; }\n.dsa p, .dsa ol { color: var(--muted); font-size: 13px; line-height: 1.7; }\n.dsa p { margin: 7px 0; }\n.dsa ol { padding-inline-start: 20px; margin: 12px 0 18px; }\n.dsa li + li { margin-top: 5px; }\n.dsa .dsa-error { color: color-mix(in srgb, var(--error) 76%, var(--ink)); }\n.dsa .dsa-good { color: color-mix(in srgb, var(--good) 68%, var(--ink)); }\n.dsa button, .dsa input {\n  font: inherit; font-size: 13px; color: var(--ink); background: var(--panel); border: 1px solid var(--edge);\n  border-radius: 8px; min-height: 34px; padding: 6px 12px; line-height: 1.4;\n}\n.dsa button { display: inline-flex; justify-content: center; align-items: center; gap: 6px; cursor: pointer; font-weight: 500; }\n.dsa button:disabled, .dsa input:disabled { opacity: .58; cursor: default; }\n.dsa button:not(:disabled):hover { background: var(--sub); }\n.dsa button:focus-visible, .dsa summary:focus-visible, .dsa input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }\n.dsa .dsa-primary { background: var(--ink); color: var(--paper); border-color: var(--ink); }\n.dsa .dsa-primary:not(:disabled):hover { background: color-mix(in srgb, var(--ink) 84%, var(--paper)); }\n.dsa .dsa-danger { color: color-mix(in srgb, var(--error) 76%, var(--ink)); background: var(--danger); border-color: color-mix(in srgb, var(--error) 52%, var(--line)); font-weight: 600; }\n.dsa .dsa-danger:not(:disabled):hover { background: color-mix(in srgb, var(--error) 20%, var(--panel)); }\n.dsa input { width: 100%; min-width: 0; display: block; margin-top: 6px; background: var(--paper); font-variant-numeric: tabular-nums; }\n.dsa input::placeholder { color: var(--muted); opacity: .72; }\n.dsa progress { display: block; width: 100%; height: 4px; accent-color: var(--accent); margin: 12px 0; }\n.dsa-wrap { width: min(1080px, 100%); margin-inline: auto; padding-inline: clamp(14px, 3.5cqw, 40px); }\n.dsa > header { border-bottom: 1px solid var(--line); background: var(--panel); }\n.dsa > header .dsa-row { min-height: 60px; padding-block: 12px; }\n.dsa-row, .dsa-actions, .dsa-label, .dsa-switch, .dsa-pills, .dsa-pills span { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }\n.dsa-row { justify-content: space-between; }\n.dsa-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }\n.dsa-env { margin: 18px 0; }\n.dsa-env summary { cursor: pointer; padding-block: 4px; }\n.dsa-pills { display: inline-flex; margin-inline-start: 16px; gap: 16px; }\n.dsa-pills i { width: 7px; height: 7px; border-radius: 50%; background: var(--good); }\n.dsa-pills i.dsa-red { background: var(--error); }\n.dsa-grid { display: grid; grid-template-columns: minmax(206px, 26%) minmax(0, 1fr); align-items: start; gap: 16px; }\n.dsa-side, .dsa-content { border: 1px solid var(--line); border-radius: 14px; background: var(--panel); min-width: 0; }\n.dsa-side { padding: 14px; }\n.dsa-side h2 { font-size: 14px; }\n.dsa-side > .dsa-row button, .dsa-saved button { padding: 4px 8px; min-height: 28px; font-size: 12px; }\n.dsa-empty { text-align: center; color: var(--muted); padding: 28px 8px 12px; }\n.dsa-empty p { font-size: 12px; }\n.dsa .dsa-device, .dsa .dsa-add { width: 100%; margin-top: 10px; }\n.dsa .dsa-device { padding: 11px; gap: 10px; justify-content: start; text-align: start; border-color: var(--line); }\n.dsa .dsa-device[aria-pressed=true] { background: var(--tint); border-color: var(--accent); opacity: 1; }\n.dsa .dsa-device small { display: block; margin-top: 4px; font-size: 11px; }\n.dsa-saved { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 14px; font-size: 12px; }\n.dsa-saved .dsa-row { margin-top: 10px; }\n.dsa-content { padding: clamp(16px, 3cqw, 28px); }\n.dsa-steps { display: flex; align-items: center; padding-bottom: 18px; margin-bottom: 21px; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--muted); }\n.dsa-steps span { display: flex; align-items: center; gap: 7px; }\n.dsa-steps span:not(:last-child) { flex: 1; }\n.dsa-steps span:not(:last-child)::after { content: ''; flex: 1; height: 1px; margin-inline: 6px 14px; background: var(--edge); }\n.dsa-steps b, .dsa h3 > span { display: inline-flex; align-items: center; justify-content: center; font-size: 11px; min-width: 21px; height: 21px; border-radius: 50%; background: var(--sub); color: var(--muted); }\n.dsa-steps [aria-current] { font-weight: 600; color: var(--ink); }\n.dsa-steps [aria-current] b { background: var(--ink); color: var(--paper); }\n.dsa-steps [data-done=true] b { color: var(--good); }\n.dsa-switch { background: var(--sub); padding: 3px; border-radius: 9px; gap: 2px; }\n.dsa-switch button { background: inherit; border: 1px solid var(--sub); min-height: 28px; padding: 4px 10px; font-size: 12px; color: var(--muted); }\n.dsa-switch button[aria-pressed=true] { background: var(--panel); border-color: var(--line); color: var(--ink); }\n.dsa-block { margin-block: 22px 4px; }\n.dsa-block + .dsa-block, .dsa-block + button { margin-top: 22px; }\n.dsa-block + .dsa-block { padding-top: 22px; border-top: 1px solid var(--line); }\n.dsa-fields { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; margin-top: 14px; }\n.dsa-fields label { flex: 1 1 180px; min-width: 0; font-size: 12px; font-weight: 500; }\n.dsa-fields label.dsa-digits { flex: 0 1 112px; }\n.dsa-digits input { letter-spacing: .14em; }\n.dsa input[type=radio], .dsa input[type=checkbox] { width: auto; min-height: 0; display: inline-block; margin: 0; padding: 0; flex: none; accent-color: var(--accent); }\n.dsa-scopes { display: flex; gap: 10px; flex-wrap: wrap; flex: 1 1 100%; margin-top: 10px; }\n.dsa-scopes label { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; gap: 5px; padding: 10px 12px; margin: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); cursor: pointer; }\n.dsa-scopes label.dsa-scope-on { border-color: var(--accent); background: var(--tint); }\n.dsa-scopes label:has(input:disabled) { opacity: .58; cursor: default; }\n.dsa-scopes label > .dsa-radio-line { display: flex; align-items: center; gap: 7px; }\n.dsa-scopes strong { font-size: 13px; font-weight: 600; }\n.dsa-scopes small { color: var(--muted); font-weight: 400; line-height: 1.55; }\n.dsa-code { font: 600 clamp(24px, 5cqw, 36px)/1.4 ui-monospace, monospace; padding: 18px; margin-block: 14px; text-align: center; background: var(--tint); letter-spacing: .12em; border-radius: 10px; }\n.dsa-mono, .dsa-clock, .dsa-dialog dd { font-family: ui-monospace, monospace; }\n.dsa-clock { font-variant-numeric: tabular-nums; font-size: 17px; }\n.dsa-banner, .dsa-result { display: flex; align-items: center; justify-content: space-between; margin: 14px 0; font-size: 13px; background: var(--sub); border-radius: 9px; padding: 12px 14px; gap: 10px; }\n.dsa-banner.dsa-error { background: var(--danger); }\n.dsa-banner button { padding: 4px; min-height: 26px; flex-shrink: 0; }\n.dsa-result { justify-content: start; background: color-mix(in srgb, var(--good) 8%, var(--panel)); }\n.dsa-result > svg { color: var(--good); }\n.dsa-result p { margin: 2px 0 0; }\n.dsa-progress { color: var(--muted); font-size: 13px; }\n.dsa-screen { margin: 14px 0 10px; border: 1px solid var(--edge); border-radius: 12px; overflow: hidden; background: #000; max-height: 60vh; }\n.dsa-screen img { display: block; width: 100%; height: 100%; object-fit: contain; }\n.dsa-screen.dsa-interactive img { touch-action: none; cursor: crosshair; }\n.dsa-preview:fullscreen { background: var(--paper); color: var(--ink); padding: 16px; overflow: auto; display: flex; flex-direction: column; gap: 8px; }\n.dsa-preview:fullscreen > .dsa-row { position: sticky; top: 0; background: var(--paper); z-index: 1; flex-wrap: wrap; }\n.dsa-preview:fullscreen .dsa-screen { flex: 1 1 0; min-height: 180px; max-height: none; width: 100%; }\n.dsa-warn { color: var(--danger); font-size: 12px; margin: 8px 0 0; }\n/* 录屏导出：提示行、结果行与下载链接（沿用深色主题变量）。 */\n.dsa-record-hint { color: var(--muted); font-size: 12px; margin: 6px 0 0; }\n.dsa-record-result { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0 0; font-size: 13px; color: color-mix(in srgb, var(--good) 68%, var(--ink)); overflow-wrap: anywhere; }\n.dsa-record-result a { color: var(--accent); font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }\n.dsa-record-result a:hover { color: color-mix(in srgb, var(--accent) 80%, var(--ink)); }\n.dsa-record-result a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }\n/* V0.6 应用标识块：系统不提供跨进程图标导出，用包名散列出的色块代替，\n   同一应用每次都是同一块颜色，不额外走图片通道。 */\n.dsa-app { display: flex; align-items: center; gap: 8px; min-width: 0; }\n.dsa-app-icon { display: inline-grid; place-items: center; flex: 0 0 22px; width: 22px; height: 22px; border-radius: 6px; color: #fff; font: 600 10px/1 ui-sans-serif, system-ui, sans-serif; letter-spacing: 0.02em; text-transform: uppercase; }\n.dsa-app-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.dsa-app-version { flex: none; color: var(--muted); font-size: 11px; }\n/* V0.6 性能曲线：一条折线加首末值，容器宽度自适应。 */\n.dsa-chart { margin: 12px 0 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--sub); color: var(--accent); }\n.dsa-chart figcaption { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; color: var(--muted); font-size: 12px; margin-bottom: 6px; }\n.dsa-chart figcaption strong { color: var(--ink); font-weight: 600; }\n.dsa-chart svg { display: block; width: 100%; height: 72px; overflow: visible; }\n.dsa-chart circle { fill: currentColor; }\n.dsa-chart p { margin: 6px 0 0; font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }\n/* V0.6 用例库编辑器：一步一行，窄屏自动折行。 */\n.dsa-case-steps { list-style: none; margin: 10px 0 0; padding: 0; }\n.dsa-case-step { display: flex; align-items: end; gap: 8px; flex-wrap: wrap; padding: 8px 0; border-top: 1px dashed var(--line); }\n.dsa-case-step > select { flex: 0 1 132px; }\n.dsa-case-field { display: flex; flex-direction: column; gap: 2px; flex: 0 1 96px; min-width: 72px; }\n.dsa-case-field > span { font-size: 11px; color: var(--muted); }\n.dsa-case-step > button { flex: none; }\n.dsa footer { display: flex; align-items: flex-start; gap: 8px; margin: 18px 0 28px; }\n.dsa-dialog { border: 1px solid var(--edge); border-radius: 15px; background: var(--dsw-alias-bg-overlay); color: var(--ink); padding: 24px; width: min(460px, 92vw); max-height: 90vh; margin: auto; }\n.dsa-dialog::backdrop { background: color-mix(in srgb, var(--muted) 36%, transparent); }\n.dsa-dialog dl { padding: 14px; margin: 12px 0; background: var(--sub); border-radius: 9px; font-size: 12px; }\n.dsa-dialog dt { color: var(--muted); }\n.dsa-dialog dd { overflow-wrap: anywhere; margin-block: 2px 7px; }\n.dsa-dialog .dsa-actions { margin-top: 18px; justify-content: end; }\n@container dsa (max-width: 700px) {\n  .dsa-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }\n  .dsa-empty { display: flex; align-items: center; gap: 10px; text-align: start; padding: 6px 0 0; }\n  .dsa-empty svg { display: none; }\n  .dsa-env { margin: 10px 0; }\n  .dsa-side { padding: 12px 16px; }\n  .dsa-steps { gap: 6px; justify-content: space-between; margin-bottom: 16px; padding-bottom: 14px; }\n  .dsa-steps span:not(:last-child)::after, .dsa-label { display: none; }\n  .dsa-steps span:not(:last-child) { flex: initial; }\n  .dsa-steps span { gap: 4px; font-size: 11px; }\n  .dsa-pills { display: flex; margin: 5px 0 0; gap: 10px; }\n}\n";
+var studio_default = `.dsa {
+  --line: var(--dsw-alias-border-l1);
+  --edge: var(--dsw-alias-border-l2);
+  --paper: var(--dsw-alias-bg-base);
+  --panel: var(--dsw-alias-bg-layer-1);
+  --sub: var(--dsw-alias-bg-layer-2);
+  --ink: var(--dsw-alias-label-primary);
+  --muted: var(--dsw-alias-label-secondary);
+  --accent: var(--dsw-alias-brand-primary);
+  --good: var(--dsw-alias-state-success-primary);
+  --error: var(--dsw-alias-state-error-primary);
+  --tint: color-mix(in srgb, var(--accent) 9%, var(--panel));
+  --danger: color-mix(in srgb, var(--error) 10%, var(--panel));
+  color: var(--ink); background: var(--paper); font: inherit; font-size: 14px; line-height: 1.55;
+  width: 100%; height: 100%; display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0;
+  container: dsa / inline-size; overflow-wrap: anywhere;
+}
+.dsa *, .dsa *::before, .dsa *::after { box-sizing: border-box; }
+.dsa svg { flex: none; }
+.dsa h1, .dsa h2, .dsa h3, .dsa p, .dsa ol, .dsa dl, .dsa dd { margin: 0; }
+.dsa h1, .dsa h2, .dsa h3 { font-weight: 600; line-height: 1.4; display: flex; align-items: center; gap: 9px; }
+.dsa h1 { font-size: 17px; }
+.dsa h2 { font-size: 16px; }
+.dsa h3 { font-size: 14px; }
+.dsa h1 > svg { color: var(--accent); }
+.dsa small, .dsa footer, .dsa-label, .dsa-env { color: var(--muted); font-size: 12px; font-weight: 400; }
+.dsa h1 small, .dsa h2 small { background: var(--sub); padding: 2px 7px; border-radius: 6px; }
+.dsa p, .dsa ol { color: var(--muted); font-size: 13px; line-height: 1.7; }
+.dsa p { margin: 7px 0; }
+.dsa ol { padding-inline-start: 20px; margin: 12px 0 18px; }
+.dsa li + li { margin-top: 5px; }
+.dsa .dsa-error { color: color-mix(in srgb, var(--error) 76%, var(--ink)); }
+.dsa .dsa-good { color: color-mix(in srgb, var(--good) 68%, var(--ink)); }
+.dsa button, .dsa input {
+  font: inherit; font-size: 13px; color: var(--ink); background: var(--panel); border: 1px solid var(--edge);
+  border-radius: 8px; min-height: 34px; padding: 6px 12px; line-height: 1.4;
+}
+.dsa button { display: inline-flex; justify-content: center; align-items: center; gap: 6px; cursor: pointer; font-weight: 500; }
+.dsa button:disabled, .dsa input:disabled { opacity: .58; cursor: default; }
+.dsa button:not(:disabled):hover { background: var(--sub); }
+.dsa button:focus-visible, .dsa summary:focus-visible, .dsa input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.dsa .dsa-primary { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.dsa .dsa-primary:not(:disabled):hover { background: color-mix(in srgb, var(--ink) 84%, var(--paper)); }
+.dsa .dsa-danger { color: color-mix(in srgb, var(--error) 76%, var(--ink)); background: var(--danger); border-color: color-mix(in srgb, var(--error) 52%, var(--line)); font-weight: 600; }
+.dsa .dsa-danger:not(:disabled):hover { background: color-mix(in srgb, var(--error) 20%, var(--panel)); }
+.dsa input { width: 100%; min-width: 0; display: block; margin-top: 6px; background: var(--paper); font-variant-numeric: tabular-nums; }
+.dsa input::placeholder { color: var(--muted); opacity: .72; }
+.dsa progress { display: block; width: 100%; height: 4px; accent-color: var(--accent); margin: 12px 0; }
+.dsa-wrap { width: min(1080px, 100%); margin-inline: auto; padding-inline: clamp(14px, 3.5cqw, 40px); }
+.dsa > header { border-bottom: 1px solid var(--line); background: var(--panel); }
+.dsa > header .dsa-row { min-height: 60px; padding-block: 12px; }
+.dsa-row, .dsa-actions, .dsa-label, .dsa-switch, .dsa-pills, .dsa-pills span { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.dsa-row { justify-content: space-between; }
+.dsa-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.dsa-env { margin: 18px 0; }
+.dsa-env summary { cursor: pointer; padding-block: 4px; }
+.dsa-pills { display: inline-flex; margin-inline-start: 16px; gap: 16px; }
+.dsa-pills i { width: 7px; height: 7px; border-radius: 50%; background: var(--good); }
+.dsa-pills i.dsa-red { background: var(--error); }
+.dsa-grid { display: grid; grid-template-columns: minmax(206px, 26%) minmax(0, 1fr); align-items: start; gap: 16px; }
+.dsa-side, .dsa-content { border: 1px solid var(--line); border-radius: 14px; background: var(--panel); min-width: 0; }
+.dsa-side { padding: 14px; }
+.dsa-side h2 { font-size: 14px; }
+.dsa-side > .dsa-row button, .dsa-saved button { padding: 4px 8px; min-height: 28px; font-size: 12px; }
+.dsa-empty { text-align: center; color: var(--muted); padding: 28px 8px 12px; }
+.dsa-empty p { font-size: 12px; }
+.dsa .dsa-device, .dsa .dsa-add { width: 100%; margin-top: 10px; }
+.dsa .dsa-device { padding: 11px; gap: 10px; justify-content: start; text-align: start; border-color: var(--line); }
+.dsa .dsa-device[aria-pressed=true] { background: var(--tint); border-color: var(--accent); opacity: 1; }
+.dsa .dsa-device small { display: block; margin-top: 4px; font-size: 11px; }
+.dsa-saved { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 14px; font-size: 12px; }
+.dsa-saved .dsa-row { margin-top: 10px; }
+.dsa-content { padding: clamp(16px, 3cqw, 28px); }
+.dsa-steps { display: flex; align-items: center; padding-bottom: 18px; margin-bottom: 21px; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+.dsa-steps span { display: flex; align-items: center; gap: 7px; }
+.dsa-steps span:not(:last-child) { flex: 1; }
+.dsa-steps span:not(:last-child)::after { content: ''; flex: 1; height: 1px; margin-inline: 6px 14px; background: var(--edge); }
+.dsa-steps b, .dsa h3 > span { display: inline-flex; align-items: center; justify-content: center; font-size: 11px; min-width: 21px; height: 21px; border-radius: 50%; background: var(--sub); color: var(--muted); }
+.dsa-steps [aria-current] { font-weight: 600; color: var(--ink); }
+.dsa-steps [aria-current] b { background: var(--ink); color: var(--paper); }
+.dsa-steps [data-done=true] b { color: var(--good); }
+.dsa-switch { background: var(--sub); padding: 3px; border-radius: 9px; gap: 2px; }
+.dsa-switch button { background: inherit; border: 1px solid var(--sub); min-height: 28px; padding: 4px 10px; font-size: 12px; color: var(--muted); }
+.dsa-switch button[aria-pressed=true] { background: var(--panel); border-color: var(--line); color: var(--ink); }
+.dsa-block { margin-block: 22px 4px; }
+.dsa-block + .dsa-block, .dsa-block + button { margin-top: 22px; }
+.dsa-block + .dsa-block { padding-top: 22px; border-top: 1px solid var(--line); }
+.dsa-fields { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; margin-top: 14px; }
+.dsa-fields label { flex: 1 1 180px; min-width: 0; font-size: 12px; font-weight: 500; }
+.dsa-fields label.dsa-digits { flex: 0 1 112px; }
+.dsa-digits input { letter-spacing: .14em; }
+.dsa input[type=radio], .dsa input[type=checkbox] { width: auto; min-height: 0; display: inline-block; margin: 0; padding: 0; flex: none; accent-color: var(--accent); }
+.dsa-scopes { display: flex; gap: 10px; flex-wrap: wrap; flex: 1 1 100%; margin-top: 10px; }
+.dsa-scopes label { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; gap: 5px; padding: 10px 12px; margin: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); cursor: pointer; }
+.dsa-scopes label.dsa-scope-on { border-color: var(--accent); background: var(--tint); }
+.dsa-scopes label:has(input:disabled) { opacity: .58; cursor: default; }
+.dsa-scopes label > .dsa-radio-line { display: flex; align-items: center; gap: 7px; }
+.dsa-scopes strong { font-size: 13px; font-weight: 600; }
+.dsa-scopes small { color: var(--muted); font-weight: 400; line-height: 1.55; }
+.dsa-code { font: 600 clamp(24px, 5cqw, 36px)/1.4 ui-monospace, monospace; padding: 18px; margin-block: 14px; text-align: center; background: var(--tint); letter-spacing: .12em; border-radius: 10px; }
+.dsa-mono, .dsa-clock, .dsa-dialog dd { font-family: ui-monospace, monospace; }
+.dsa-clock { font-variant-numeric: tabular-nums; font-size: 17px; }
+.dsa-banner, .dsa-result { display: flex; align-items: center; justify-content: space-between; margin: 14px 0; font-size: 13px; background: var(--sub); border-radius: 9px; padding: 12px 14px; gap: 10px; }
+.dsa-banner.dsa-error { background: var(--danger); }
+.dsa-banner button { padding: 4px; min-height: 26px; flex-shrink: 0; }
+.dsa-result { justify-content: start; background: color-mix(in srgb, var(--good) 8%, var(--panel)); }
+.dsa-result > svg { color: var(--good); }
+.dsa-result p { margin: 2px 0 0; }
+.dsa-progress { color: var(--muted); font-size: 13px; }
+.dsa-screen { margin: 14px 0 10px; border: 1px solid var(--edge); border-radius: 12px; overflow: hidden; background: #000; max-height: 60vh; }
+.dsa-screen img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.dsa-screen.dsa-interactive img { touch-action: none; cursor: crosshair; }
+.dsa-preview:fullscreen { background: var(--paper); color: var(--ink); padding: 16px; overflow: auto; display: flex; flex-direction: column; gap: 8px; }
+.dsa-preview:fullscreen > .dsa-row { position: sticky; top: 0; background: var(--paper); z-index: 1; flex-wrap: wrap; }
+.dsa-preview:fullscreen .dsa-screen { flex: 1 1 0; min-height: 180px; max-height: none; width: 100%; }
+.dsa-warn { color: var(--danger); font-size: 12px; margin: 8px 0 0; }
+/* 录屏导出：提示行、结果行与下载链接（沿用深色主题变量）。 */
+.dsa-record-hint { color: var(--muted); font-size: 12px; margin: 6px 0 0; }
+.dsa-record-result { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0 0; font-size: 13px; color: color-mix(in srgb, var(--good) 68%, var(--ink)); overflow-wrap: anywhere; }
+.dsa-record-result a { color: var(--accent); font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }
+.dsa-record-result a:hover { color: color-mix(in srgb, var(--accent) 80%, var(--ink)); }
+.dsa-record-result a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+/* V0.6 应用标识块：系统不提供跨进程图标导出，用包名散列出的色块代替，
+   同一应用每次都是同一块颜色，不额外走图片通道。 */
+.dsa-app { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.dsa-app-icon { display: inline-grid; place-items: center; flex: 0 0 22px; width: 22px; height: 22px; border-radius: 6px; color: #fff; font: 600 10px/1 ui-sans-serif, system-ui, sans-serif; letter-spacing: 0.02em; text-transform: uppercase; }
+.dsa-app-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dsa-app-version { flex: none; color: var(--muted); font-size: 11px; }
+/* V0.6 性能曲线：一条折线加首末值，容器宽度自适应。 */
+.dsa-chart { margin: 12px 0 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--sub); color: var(--accent); }
+.dsa-chart figcaption { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; color: var(--muted); font-size: 12px; margin-bottom: 6px; }
+.dsa-chart figcaption strong { color: var(--ink); font-weight: 600; }
+.dsa-chart svg { display: block; width: 100%; height: 72px; overflow: visible; }
+.dsa-chart circle { fill: currentColor; }
+.dsa-chart p { margin: 6px 0 0; font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
+/* V0.6 用例库编辑器：一步一行，窄屏自动折行。 */
+.dsa-case-steps { list-style: none; margin: 10px 0 0; padding: 0; }
+.dsa-case-step { display: flex; align-items: end; gap: 8px; flex-wrap: wrap; padding: 8px 0; border-top: 1px dashed var(--line); }
+.dsa-case-step > select { flex: 0 1 132px; }
+.dsa-case-field { display: flex; flex-direction: column; gap: 2px; flex: 0 1 96px; min-width: 72px; }
+.dsa-case-field > span { font-size: 11px; color: var(--muted); }
+.dsa-case-step > button { flex: none; }
+.dsa footer { display: flex; align-items: flex-start; gap: 8px; margin: 18px 0 28px; }
+.dsa-dialog { border: 1px solid var(--edge); border-radius: 15px; background: var(--dsw-alias-bg-overlay); color: var(--ink); padding: 24px; width: min(460px, 92vw); max-height: 90vh; margin: auto; }
+.dsa-dialog::backdrop { background: color-mix(in srgb, var(--muted) 36%, transparent); }
+.dsa-dialog dl { padding: 14px; margin: 12px 0; background: var(--sub); border-radius: 9px; font-size: 12px; }
+.dsa-dialog dt { color: var(--muted); }
+.dsa-dialog dd { overflow-wrap: anywhere; margin-block: 2px 7px; }
+.dsa-dialog .dsa-actions { margin-top: 18px; justify-content: end; }
+@container dsa (max-width: 700px) {
+  .dsa-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .dsa-empty { display: flex; align-items: center; gap: 10px; text-align: start; padding: 6px 0 0; }
+  .dsa-empty svg { display: none; }
+  .dsa-env { margin: 10px 0; }
+  .dsa-side { padding: 12px 16px; }
+  .dsa-steps { gap: 6px; justify-content: space-between; margin-bottom: 16px; padding-bottom: 14px; }
+  .dsa-steps span:not(:last-child)::after, .dsa-label { display: none; }
+  .dsa-steps span:not(:last-child) { flex: initial; }
+  .dsa-steps span { gap: 4px; font-size: 11px; }
+  .dsa-pills { display: flex; margin: 5px 0 0; gap: 10px; }
+}\r
+\r
+.dsa-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 12px; }\r
+.dsa-tab { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; }\r
+.dsa-tab[data-on="true"] { border-color: var(--accent); color: var(--text); background: var(--accent-soft, rgba(90,140,255,.12)); }\r
+.dsa-tab small { color: var(--muted); font-size: 11px; }\r
+.dsa-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--line); }\r
+.dsa-dot[data-phase="active"] { background: #35c26b; }\r
+.dsa-dot[data-phase="waiting"] { background: #d9a142; }\r
+\r
+`;
 
 // ui/main.jsx
 var h = import_react5.default.createElement;
@@ -2155,7 +2325,33 @@ function Workbench({ t }) {
   }, add: () => {
     clear();
     choose("");
-  }, confirm }), h("section", { className: "dsa-content" }, h("div", { className: "dsa-steps" }, [t("接入设备", "Connect"), t("助手绑定", "Pair assistant"), t("人工授权", "Authorize")].map((name, i) => h("span", { key: i, "aria-current": i === step ? "step" : void 0, "data-done": i < step }, h("b", null, i < step ? h(Icon, { name: "check", size: 13 }) : i + 1), name))), error && h("div", { className: "dsa-banner dsa-error", role: "alert" }, problem(t, error), h("button", { "aria-label": t("关闭提示", "Dismiss"), onClick: clear }, h(Icon, { name: "close" }))), data?.warning === "tunnel" && !warnDismissed && h("div", { className: "dsa-banner dsa-error", role: "alert" }, t("连接释放异常：端口转发可能未完全关闭。重新插拔数据线或重启 DSH 可恢复。", "Connection release failed: a port forward may still be open. Replug the cable or restart DSH to recover."), h("button", { "aria-label": t("关闭提示", "Dismiss"), onClick: () => dismissWarn(true) }, h(Icon, { name: "close" }))), showLast && h("div", { className: "dsa-banner", role: "status" }, outcome(t, last.reason), h("button", { "aria-label": t("关闭提示", "Dismiss"), onClick: () => dismiss(last.at) }, h(Icon, { name: "close" }))), (data.cleaning || actions[op]) && h("div", { role: "status", className: "dsa-progress" }, h("div", { className: "dsa-row" }, data.cleaning ? t("正在释放连接", "Releasing connection") : actions[op], actions[op] && (!data.busy || data.busy.owner) && h("button", { onClick: cancel }, t("取消等待", "Cancel wait"))), h("progress", { "aria-label": t("进行中", "Working") })), a ? h(Guard, { t, where: "会话面板" }, h(SessionPanel, { key: a.sid, a, apks: data.apks, row, t, run, poll, busy, confirm })) : !ready ? h("p", null, t("请先解决上面的环境检查问题。", "Resolve the environment issues above first.")) : row ? h(Helper, { t, row, apk: data.apk, busy, run, confirm }) : h(Connect, { t, busy, run, scan, hasRows: data.devices.some((d) => d.available) }))), h("footer", null, h(Icon, { name: "shield" }), h("span", null, t("系统配对、助手绑定与本次授权相互独立。停止或解绑不会撤销 Android 的调试信任；可在开发者选项中忘记电脑。", "System pairing, assistant pairing and session approval are separate. To revoke Android debugging trust, forget the computer in Developer options.")))))), action && h(Confirmation, { t, action, close: settle, busy }));
+  }, confirm }), h("section", { className: "dsa-content" }, h("div", { className: "dsa-steps" }, [t("接入设备", "Connect"), t("助手绑定", "Pair assistant"), t("人工授权", "Authorize")].map((name, i) => h("span", { key: i, "aria-current": i === step ? "step" : void 0, "data-done": i < step }, h("b", null, i < step ? h(Icon, { name: "check", size: 13 }) : i + 1), name))), error && h("div", { className: "dsa-banner dsa-error", role: "alert" }, problem(t, error), h("button", { "aria-label": t("关闭提示", "Dismiss"), onClick: clear }, h(Icon, { name: "close" }))), data?.warning === "tunnel" && !warnDismissed && h("div", { className: "dsa-banner dsa-error", role: "alert" }, t("连接释放异常：端口转发可能未完全关闭。重新插拔数据线或重启 DSH 可恢复。", "Connection release failed: a port forward may still be open. Replug the cable or restart DSH to recover."), h("button", { "aria-label": t("关闭提示", "Dismiss"), onClick: () => dismissWarn(true) }, h(Icon, { name: "close" }))), showLast && h("div", { className: "dsa-banner", role: "status" }, outcome(t, last.reason), h("button", { "aria-label": t("关闭提示", "Dismiss"), onClick: () => dismiss(last.at) }, h(Icon, { name: "close" }))), (data.cleaning || actions[op]) && h("div", { role: "status", className: "dsa-progress" }, h("div", { className: "dsa-row" }, data.cleaning ? t("正在释放连接", "Releasing connection") : actions[op], actions[op] && (!data.busy || data.busy.owner) && h("button", { onClick: cancel }, t("取消等待", "Cancel wait"))), h("progress", { "aria-label": t("进行中", "Working") })), a ? h(
+    import_react5.Fragment,
+    null,
+    (data.tabs || []).length > 1 && h(
+      "div",
+      { className: "dsa-tabs", role: "tablist", "aria-label": t("设备会话", "Device sessions") },
+      data.tabs.map((tab) => h(
+        "button",
+        {
+          key: tab.sid,
+          type: "button",
+          role: "tab",
+          className: "dsa-tab",
+          "aria-selected": Boolean(tab.focused),
+          "data-on": Boolean(tab.focused),
+          title: tab.serial,
+          onClick: () => {
+            if (!tab.focused) run("switch", { key: tab.key, sid: tab.sid });
+          }
+        },
+        h("span", { className: "dsa-dot", "data-phase": tab.phase }),
+        tab.serial8 || String(tab.serial || "").slice(-8),
+        h("small", null, scopeName(t, tab.scope))
+      ))
+    ),
+    h(Guard, { t, where: "会话面板" }, h(SessionPanel, { key: a.sid, a, apks: data.apks, row, t, run, poll, busy, confirm }))
+  ) : !ready ? h("p", null, t("请先解决上面的环境检查问题。", "Resolve the environment issues above first.")) : row ? h(Helper, { t, row, apk: data.apk, busy, run, confirm }) : h(Connect, { t, busy, run, scan, hasRows: data.devices.some((d) => d.available) }))), h("footer", null, h(Icon, { name: "shield" }), h("span", null, t("系统配对、助手绑定与本次授权相互独立。停止或解绑不会撤销 Android 的调试信任；可在开发者选项中忘记电脑。", "System pairing, assistant pairing and session approval are separate. To revoke Android debugging trust, forget the computer in Developer options.")))))), action && h(Confirmation, { t, action, close: settle, busy }));
 }
 var inject = ["slots", "locale"];
 function apply(ctx) {

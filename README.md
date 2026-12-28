@@ -498,7 +498,7 @@ npm run build     # 重新打包 client.js
 
 现在是单 `active` 会话：一次绑一台设备、一条助手连接、一份授权。要同时看两台，缺口不在协议而在**路由**——每个操作体里已经带了 `sid`（面板从会话拿到原样发回，`validate()` 也要求它是 UUID），只是 `execute()` 忽略它、一律用 `this.active`。所以分两步，每步都能单独验收。
 
-**切片一：会话注册表 + 标签切换（已实现：`this.sessions` 登记、`switch` 只换聚焦、快照带 `tabs`；面板标签栏待接）**
+**切片一：会话注册表 + 标签切换（已实现：`this.sessions` 登记、`switch` 只换聚焦、快照带 `tabs`；面板顶部出现设备标签，点一下切聚焦，状态点标出 active/waiting）**
 
 1. `this.sessions = new Map()`：会话建立时 `set(entry.session.sid, entry)`，`end()` 时 `delete`；`this.active` 保留为「当前聚焦」，`watchdog()` 从只看 `active` 改成遍历表。
 2. `execute()` 里的 `const active = this.active` 换成按 `body.sid` 解析：给了 `sid` 查表（查不到或不属于本 `key` 报「没有这个设备会话」），没给退回 `active`。改完所有既有操作（截图、按键、日志、用例）天然可以指定设备。
