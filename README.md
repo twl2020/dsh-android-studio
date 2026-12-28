@@ -27,7 +27,7 @@ DSH 左侧栏插件：把一台安卓真机安全地接入本机 DSH，完成**�
 | 应用与文件（V0.3） | 已实现应用列表 / 启动 / 停止 / 卸载、安装插件 apk/、从 Download·DCIM·Documents 导出文件（§8.6），离线单测覆盖 |
 | 模型工具（V0.4/V0.5） | 已实现 android_status / screen / ui / input / app / file / log / perf / case / report 十个工具，共用面板会话与授权校验（§8.7），离线单测覆盖 |
 | 排查与报告（V0.5） | 已实现日志抓取与异常归类、内存/帧统计、诊断报告 Markdown、`cases/` 回归用例执行与报告下载（§8.8），离线单测覆盖 |
-| 用例库与曲线（V0.6） | 已实现面板内新建/编辑/删除 `cases/*.json`、运行历史一键回放、断言步骤 `expect`、应用标识块与版本号、内存/CPU 曲线（§8.9、§8.10、§8.11），离线单测覆盖 |
+| 用例库与曲线（V0.6） | 已实现面板内新建/编辑/删除 `cases/*.json`、运行历史一键回放、断言步骤 `expect`、场景参数 `params`、顺序队列 `caseQueue`、应用标识块与版本号、内存/CPU 曲线（§8.9、§8.10、§8.11、§8.12），离线单测覆盖 |
 | 真机验收（T01/T02/T03/T11/T12 等） | **待真机**，见第 8 节 |
 
 ## 2. 目录结构
@@ -306,6 +306,23 @@ npm run build     # 重新打包 client.js
 一个刻意的边界：参数只替换**字符串字段**（文字、断言文字、包名、动作名），数值字段（坐标、等待毫秒）不参与替换——`"wait": "{{ms}}"` 会被 `integer()` 拒绝，报错比一个「看起来能用、其实没换」的静默失败更好查。
 
 **离线验证**：默认值与覆盖值的替换、数字/布尔转字符串、未声明引用与多余覆盖的拒绝、参数名与默认值的形状、`run()` 报告里 `params` 的有无，都在 `test/cases.test.js`；`caseRun` 端到端把覆盖值送进设备并写进报告在 `test/studio.test.js`。真机需确认：参数化的文字在输入法联想下是否仍按预期输入，以及 `dumpsys`/`uiautomator` 对同一段文字的表示是否稳定（决定 `absent` 断言能不能配上参数）。
+
+### 8.12 V0.6 队列（实现 + 离线验证，真机待复核）
+
+面板「用例库与回放」里的 **顺序跑全部**（`caseQueue`）把 `cases/` 里的用例按文件名顺序一份份跑：
+
+```json
+{ "total": 3, "ran": 2, "skipped": ["c-after.json"],
+  "conclusion": "failed",
+  "results": [
+    { "file": "a-pass.json", "conclusion": "passed", "passed": 1, "total": 1, "report": "report-….json" },
+    { "file": "b-fail.json", "conclusion": "failed", "passed": 0, "total": 1, "report": "report-….json" }
+  ] }
+```
+
+规则三条：第一份不是 `passed` 就停下，后面的**不跑也不许编**（`skipped` 原样列出）；停下的结论沿用那一份的结论（`failed`/`blocked`/`cancelled`）；全部跑完才是 `passed`。汇总写一份 `queue-<时间戳>.json` 进会话目录，面板可下载，每份用例的报告照旧各自留着。队列中途点「取消」只停当前这一份，已跑完的结果留在汇总里。
+
+**离线验证**：顺序执行、失败即停、未跑清单、汇总落盘与 `caseDelete` 之后的重跑，在 `test/studio.test.js`。真机需确认：连续跑多份时 `uiautomator dump` 的耗时波动会不会让某份的断言在超时边界上抖动。
 
 ## 9. 依赖与许可
 

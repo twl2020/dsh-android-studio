@@ -915,6 +915,7 @@ function Snapshots({ t, a, run, poll, start }) {
   const [caseBusy, setCaseBusy] = (0, import_react3.useState)(false);
   const [caseInfo, setCaseInfo] = (0, import_react3.useState)(null);
   const [caseError, setCaseError] = (0, import_react3.useState)("");
+  const [caseQueue, setCaseQueue] = (0, import_react3.useState)(null);
   const [caseArgs, setCaseArgs] = (0, import_react3.useState)({});
   const [lib, setLib] = (0, import_react3.useState)(null);
   const [draft, setDraft] = (0, import_react3.useState)(null);
@@ -1186,6 +1187,23 @@ function Snapshots({ t, a, run, poll, start }) {
   async function replayCase(file) {
     setCaseWanted(file);
     await runCase(file);
+  }
+  async function runQueue() {
+    if (caseBusy || !lib?.length) return;
+    setCaseBusy(true);
+    setCaseError("");
+    setCaseQueue(null);
+    try {
+      const value = await latest.current("caseQueue", { key, sid });
+      if (!live.current || !value?.queue) return;
+      setCaseQueue({ summary: value.queue, file: value.file });
+      const last = value.queue.results[value.queue.results.length - 1];
+      if (last) setCaseWanted(last.file);
+    } catch (error) {
+      if (live.current) setCaseError(error.message);
+    } finally {
+      if (live.current) setCaseBusy(false);
+    }
   }
   async function cancelCase() {
     if (!caseBusy) return;
@@ -1584,7 +1602,7 @@ function Snapshots({ t, a, run, poll, start }) {
         onChange: (event) => pickCase(event.target.value)
       },
       (lib ?? []).map((name) => /* @__PURE__ */ import_react3.default.createElement("option", { key: name, value: name }, name))
-    )), /* @__PURE__ */ import_react3.default.createElement("button", { disabled: !allowed || caseBusy || !caseWanted, onClick: () => runCase() }, caseBusy ? t("执行中…", "Running…") : t("运行用例", "Run case")), caseBusy && /* @__PURE__ */ import_react3.default.createElement("button", { className: "dsa-danger", onClick: cancelCase }, t("取消", "Cancel")), /* @__PURE__ */ import_react3.default.createElement("button", { disabled: !allowed || caseBusy || libBusy, onClick: loadLib }, t("刷新清单", "Reload list")), /* @__PURE__ */ import_react3.default.createElement("button", { disabled: !allowed || caseBusy, onClick: pullReport }, t("查看上次报告", "Last report"))),
+    )), /* @__PURE__ */ import_react3.default.createElement("button", { disabled: !allowed || caseBusy || !caseWanted, onClick: () => runCase() }, caseBusy ? t("执行中…", "Running…") : t("运行用例", "Run case")), caseBusy && /* @__PURE__ */ import_react3.default.createElement("button", { className: "dsa-danger", onClick: cancelCase }, t("取消", "Cancel")), /* @__PURE__ */ import_react3.default.createElement("button", { disabled: !allowed || caseBusy || libBusy, onClick: loadLib }, t("刷新清单", "Reload list")), /* @__PURE__ */ import_react3.default.createElement("button", { disabled: !allowed || caseBusy || !lib?.length, onClick: runQueue }, caseBusy ? t("执行中…", "Running…") : t("顺序跑全部", "Run all in order")), /* @__PURE__ */ import_react3.default.createElement("button", { disabled: !allowed || caseBusy, onClick: pullReport }, t("查看上次报告", "Last report"))),
     Object.keys(caseArgs).length > 0 && /* @__PURE__ */ import_react3.default.createElement("div", { className: "dsa-fields", style: { marginTop: 8 } }, Object.entries(caseArgs).map(([name, value]) => /* @__PURE__ */ import_react3.default.createElement("label", { key: name }, name, /* @__PURE__ */ import_react3.default.createElement(
       "input",
       {
@@ -1602,6 +1620,7 @@ function Snapshots({ t, a, run, poll, start }) {
       item.file
     )))), /* @__PURE__ */ import_react3.default.createElement(AssertionSummary, { t, list: caseInfo.report.assertions })),
     caseError && /* @__PURE__ */ import_react3.default.createElement("p", { className: "dsa-warn", role: "alert" }, caseError),
+    caseQueue && /* @__PURE__ */ import_react3.default.createElement("div", { role: "status", style: { fontSize: 13, marginTop: 8 } }, /* @__PURE__ */ import_react3.default.createElement("p", { style: { margin: "0 0 4px" } }, t("队列", "Queue"), caseQueue.summary.conclusion === "passed" ? t("：全部通过", ": all passed") : t("：中途停下", ": stopped early"), ` · ${caseQueue.summary.ran}/${caseQueue.summary.total} `, t("份", "cases"), (caseQueue.summary.skipped ?? []).length > 0 && ` · ${t("未跑", "skipped")}: ${caseQueue.summary.skipped.join("、")}`, " · ", /* @__PURE__ */ import_react3.default.createElement("a", { href: `/api/android-studio/file?file=${encodeURIComponent(caseQueue.file.name)}&key=${encodeURIComponent(key)}`, download: caseQueue.file.name }, t("下载汇总", "Download summary"))), /* @__PURE__ */ import_react3.default.createElement("ol", { style: { margin: 0, paddingLeft: 20, color: "var(--muted)" } }, caseQueue.summary.results.map((row) => /* @__PURE__ */ import_react3.default.createElement("li", { key: row.file }, row.file, " · ", row.conclusion, " ", row.passed, "/", row.total)))),
     lib && !lib.length && /* @__PURE__ */ import_react3.default.createElement("p", null, t("cases/ 目录里还没有用例，下面可以直接新建一份。", "No case in cases/ yet. Create one below.")),
     /* @__PURE__ */ import_react3.default.createElement("h4", { style: { margin: "12px 0 0" } }, t("编辑用例", "Edit case")),
     draft ? /* @__PURE__ */ import_react3.default.createElement(import_react3.default.Fragment, null, /* @__PURE__ */ import_react3.default.createElement("div", { className: "dsa-fields" }, /* @__PURE__ */ import_react3.default.createElement("label", null, t("文件名（cases/ 下）", "File name (in cases/)"), /* @__PURE__ */ import_react3.default.createElement(

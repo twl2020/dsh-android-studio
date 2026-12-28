@@ -225,6 +225,8 @@ function Snapshots({ t, a, run, poll, start }) {
   const [caseBusy, setCaseBusy] = useState(false)
   const [caseInfo, setCaseInfo] = useState(null)
   const [caseError, setCaseError] = useState('')
+  // 队列结果：全部跑完是 passed，中途停下说明卡在哪一份。图省事只保留这一次。
+  const [caseQueue, setCaseQueue] = useState(null)
   // 本次运行的参数值：选中的用例声明了参数才有内容，默认值来自文件。
   const [caseArgs, setCaseArgs] = useState({})
   // V0.6 用例库：清单 + 编辑器草稿 + 本次会话的运行历史（回放用）。
@@ -516,6 +518,25 @@ function Snapshots({ t, a, run, poll, start }) {
   async function replayCase(file) {
     setCaseWanted(file)
     await runCase(file)
+  }
+  // 队列：cases/ 里全部用例按文件名顺序跑，第一份不是 passed 就停。
+  async function runQueue() {
+    if (caseBusy || !lib?.length) return
+    setCaseBusy(true)
+    setCaseError('')
+    setCaseQueue(null)
+    try {
+      const value = await latest.current('caseQueue', { key, sid })
+      if (!live.current || !value?.queue) return
+      setCaseQueue({ summary: value.queue, file: value.file })
+      const last = value.queue.results[value.queue.results.length - 1]
+      // 最后一份的报告就是面板上该显示的那份；只同步结论行，不覆盖历史。
+      if (last) setCaseWanted(last.file)
+    } catch (error) {
+      if (live.current) setCaseError(error.message)
+    } finally {
+      if (live.current) setCaseBusy(false)
+    }
   }
   // 取消只是停掉当前这一份：已跑完的步骤留在报告里，结论如实写 cancelled。
   async function cancelCase() {
@@ -1130,6 +1151,9 @@ function Snapshots({ t, a, run, poll, start }) {
           </button>
           {caseBusy && <button className="dsa-danger" onClick={cancelCase}>{t('取消', 'Cancel')}</button>}
           <button disabled={!allowed || caseBusy || libBusy} onClick={loadLib}>{t('刷新清单', 'Reload list')}</button>
+          <button disabled={!allowed || caseBusy || !lib?.length} onClick={runQueue}>
+            {caseBusy ? t('执行中…', 'Running…') : t('顺序跑全部', 'Run all in order')}
+          </button>
           <button disabled={!allowed || caseBusy} onClick={pullReport}>{t('查看上次报告', 'Last report')}</button>
         </div>
         {Object.keys(caseArgs).length > 0 && (
@@ -1171,6 +1195,23 @@ function Snapshots({ t, a, run, poll, start }) {
           </>
         )}
         {caseError && <p className="dsa-warn" role="alert">{caseError}</p>}
+        {caseQueue && (
+          <div role="status" style={{ fontSize: 13, marginTop: 8 }}>
+            <p style={{ margin: '0 0 4px' }}>
+              {t('队列', 'Queue')}
+              {caseQueue.summary.conclusion === 'passed' ? t('：全部通过', ': all passed') : t('：中途停下', ': stopped early')}
+              {` · ${caseQueue.summary.ran}/${caseQueue.summary.total} `}{t('份', 'cases')}
+              {(caseQueue.summary.skipped ?? []).length > 0 && ` · ${t('未跑', 'skipped')}: ${caseQueue.summary.skipped.join('、')}`}
+              {' · '}
+              <a href={`/api/android-studio/file?file=${encodeURIComponent(caseQueue.file.name)}&key=${encodeURIComponent(key)}`} download={caseQueue.file.name}>{t('下载汇总', 'Download summary')}</a>
+            </p>
+            <ol style={{ margin: 0, paddingLeft: 20, color: 'var(--muted)' }}>
+              {caseQueue.summary.results.map(row => (
+                <li key={row.file}>{row.file} · {row.conclusion} {row.passed}/{row.total}</li>
+              ))}
+            </ol>
+          </div>
+        )}
         {lib && !lib.length && <p>{t('cases/ 目录里还没有用例，下面可以直接新建一份。', 'No case in cases/ yet. Create one below.')}</p>}
 
         <h4 style={{ margin: '12px 0 0' }}>{t('编辑用例', 'Edit case')}</h4>

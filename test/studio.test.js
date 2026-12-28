@@ -836,3 +836,40 @@ test('V0.6 参数：运行覆盖值替换进步骤，报告带实际参数，未
     params: { nobody: 'x' },
   }), /没有在用例里声明/)
 })
+
+test('V0.6 队列：按文件名顺序跑，第一份不通过就停下，没跑的不进结果', async () => {
+  const { studio } = previewStudio()
+  await mkdir(studio.cases, { recursive: true })
+  await writeFile(join(studio.cases, 'a-pass.json'), JSON.stringify({
+    name: '通过的用例', steps: [{ do: 'wait', ms: 10 }],
+  }))
+  // 断言等不到文字：结论是 failed，不是 blocked。
+  await writeFile(join(studio.cases, 'b-fail.json'), JSON.stringify({
+    name: '失败的用例', steps: [{ do: 'expect', kind: 'text', text: '绝不存在', timeout: 500 }],
+  }))
+  await writeFile(join(studio.cases, 'c-after.json'), JSON.stringify({
+    name: '不该被跑到的用例', steps: [{ do: 'wait', ms: 10 }],
+  }))
+  studio.adb.uiTree = async () => [{ text: '首页', desc: '', id: '', center: { x: 60, y: 40 } }]
+
+  const out = await studio.execute({ op: 'caseQueue', view: VIEW, key: 'key-1', sid: 'sid-1' })
+  assert.equal(out.queue.conclusion, 'failed')
+  assert.equal(out.queue.ran, 2)
+  assert.equal(out.queue.total, 3)
+  assert.deepEqual(out.queue.skipped, ['c-after.json'])
+  assert.deepEqual(out.queue.results.map(row => [row.file, row.conclusion]), [
+    ['a-pass.json', 'passed'],
+    ['b-fail.json', 'failed'],
+  ])
+  // 汇总落进会话目录，面板可下载；每份用例的报告也各自留着。
+  assert.match(out.file.name, /^queue-[\dT-]+\.json$/)
+  const doc = JSON.parse(await readFile(studio.downloadFile('key-1', out.file.name), 'utf8'))
+  assert.equal(doc.ran, 2)
+  assert.equal(doc.results[1].total, 1)
+  // 全部通过时队列结论是 passed。
+  await studio.execute({ op: 'caseDelete', view: VIEW, key: 'key-1', sid: 'sid-1', file: 'b-fail.json' })
+  await studio.execute({ op: 'caseDelete', view: VIEW, key: 'key-1', sid: 'sid-1', file: 'c-after.json' })
+  const clean = await studio.execute({ op: 'caseQueue', view: VIEW, key: 'key-1', sid: 'sid-1' })
+  assert.equal(clean.queue.conclusion, 'passed')
+  assert.deepEqual(clean.queue.skipped, [])
+})
