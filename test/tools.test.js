@@ -6,9 +6,9 @@ const studio = { active: null, snapshot: () => ({ apks: [] }), adb: {}, tool: ()
 const tools = androidTools(studio)
 const byName = Object.fromEntries(tools.map(tool => [tool.name, tool]))
 
-test('V0.5 工具：十个工具、名字唯一、都以 android_ 开头', () => {
+test('V0.5 工具：十一个工具、名字唯一、都以 android_ 开头', () => {
   assert.deepEqual(tools.map(tool => tool.name).sort(), [
-    'android_app', 'android_case', 'android_file', 'android_input', 'android_log',
+    'android_app', 'android_case', 'android_evidence', 'android_file', 'android_input', 'android_log',
     'android_perf', 'android_report', 'android_screen', 'android_status', 'android_ui',
   ])
   assert.equal(new Set(tools.map(tool => tool.name)).size, tools.length)
@@ -81,4 +81,21 @@ test('V0.4 工具：参数在发起操作前校验', async () => {
   await assert.rejects(() => loose.android_log.execute({ lines: 500, level: 'X' }), /level 只支持/)
   await assert.rejects(() => loose.android_app.execute({ action: 'install', name: '../x.apk' }), /文件名/)
   await assert.rejects(() => loose.android_report.execute({}), /还没有跑过用例/)
+})
+
+test('V0.6 证据工具：拿控制授权打包，渲染出文件名与下载路径', async () => {
+  const seen = []
+  const fake = Object.fromEntries(androidTools({
+    active: null, snapshot: () => ({}), adb: {},
+    tool: (scope) => { seen.push(scope); return { device: { serial: 's' }, session: { sid: 'sid', scope: 'control', phase: 'active' } } },
+    bundle: async (active, signal) => {
+      seen.push(active.device.serial, signal instanceof AbortSignal)
+      return { bundle: { name: 'bundle-1.zip', size: 2048, files: 4 } }
+    },
+  }).map(tool => [tool.name, tool]))
+  const out = await fake.android_evidence.execute()
+  assert.deepEqual(seen, ['control', 's', true])
+  const blocks = fake.android_evidence.output.render({}, out)
+  assert.match(blocks[0].text, /bundle-1\.zip（4 个文件，2 KB）/)
+  assert.match(blocks[0].text, /\/api\/android-studio\/file\?file=bundle-1\.zip/)
 })

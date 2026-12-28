@@ -297,6 +297,21 @@ export function androidTools(studio) {
       },
     },
     {
+      name: 'android_evidence',
+      description: '把本次会话的证据打成一个 ZIP：会话目录里已有的截图、导出的日志、用例报告与视觉差异图，加一份现场日志（500 行）、state.json（性能采样、用例历史、上次报告）与 summary.md。返回文件名、文件数与大小；用户在面板「排查与证据 → 打包诊断证据」处下载，会话结束后目录会被清理。需要「操作控制」授权。',
+      parameters: EMPTY,
+      output: {
+        schema: { type: 'object', properties: {} },
+        render: (args, value) => text(value.bundle
+          ? `${value.bundle.name}（${value.bundle.files} 个文件，${(value.bundle.size / 1024).toFixed(0)} KB）\n下载：面板「排查与证据」区块，或 /api/android-studio/file?file=${encodeURIComponent(value.bundle.name)}`
+          : '刚才那一次打包没有产出文件。'),
+      },
+      async execute() {
+        const active = studio.tool('control')
+        return studio.bundle(active, AbortSignal.timeout(60000))
+      },
+    },
+    {
       name: 'android_report',
       description: '取回本次会话最近一次回归用例的完整报告（结论、逐步结果与截图证据文件名），不重复执行用例。需要「操作控制」授权。',
       parameters: EMPTY,

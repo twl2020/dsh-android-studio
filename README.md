@@ -25,7 +25,7 @@ DSH 左侧栏插件：把一台安卓真机安全地接入本机 DSH，完成**�
 | 实时投屏 + 接管（V0.2a） | 已实现点按/长按/拖动/滚轮/导航键/文字与截图导出，离线单测覆盖（§8.4），**真机待复核** |
 | 录屏导出（V0.3 第一步） | 已实现 15 秒 `screenrecord` → 拉回本机 → 删除手机副本，含 1–180 秒参数与下载鉴权，离线单测覆盖（§8.5） |
 | 应用与文件（V0.3） | 已实现应用列表 / 启动 / 停止 / 卸载、安装插件 apk/、从 Download·DCIM·Documents 导出文件（§8.6），离线单测覆盖 |
-| 模型工具（V0.4/V0.5） | 已实现 android_status / screen / ui / input / app / file / log / perf / case / report 十个工具，共用面板会话与授权校验（§8.7），离线单测覆盖 |
+| 模型工具（V0.4/V0.5） | 已实现 android_status / screen / ui / input / app / file / log / perf / case / report / evidence 十一个工具，共用面板会话与授权校验（§8.7），离线单测覆盖 |
 | 排查与报告（V0.5） | 已实现日志抓取与异常归类、内存/帧统计、诊断报告 Markdown、`cases/` 回归用例执行与报告下载（§8.8），离线单测覆盖 |
 | 用例库与曲线（V0.6） | 已实现面板内新建/编辑/删除 `cases/*.json`、运行历史一键回放、断言步骤 `expect`、场景参数 `params`、顺序队列 `caseQueue`、视觉回归 `caseDiff`、限定范围探索 `caseExplore`、应用标识块与版本号、内存/CPU 曲线（§8.9–§8.14），离线单测覆盖 |
 | 真机验收（T01/T02/T03/T11/T12 等） | **待真机**，见第 8 节 |
@@ -44,7 +44,7 @@ dsh-android-studio/
 │  ├─ identity.js        双端身份/校验值/绑定记录
 │  ├─ apk.js             助手 APK 校验（包名/签名指纹/版本）
 │  └─ cases.js           回归用例的校验与顺序执行（V0.5）
-├─ tools.js            模型工具注册（V0.4/V0.5）：android_* 十个工具
+├─ tools.js            模型工具注册（V0.4–V0.6）：android_* 十一个工具
 ├─ ui/                   React 面板源码（main.jsx / use-studio.js / messages.js / studio.css）
 ├─ cases/                回归用例（smoke.json 等，`android_case` 直接跑）
 ├─ locale/{zh,en}.json   文案
@@ -235,6 +235,7 @@ npm run build     # 重新打包 client.js
 | `android_log` | 抓 logcat 写文件，统计崩溃 / ANR / 权限 / 网络行数 | 操作控制 |
 | `android_perf` | 指定包名的性能：`mode=snapshot` 读 PSS、CPU、渲染帧与帧耗时分布；`mode=startup` 实测冷启动；`mode=trend` 连采四次内存 | 操作控制 |
 | `android_case` | 跑 `cases/` 里的回归用例，返回逐步结果与报告路径；不传 `file` 则列出可用用例 | 操作控制 |
+| `android_evidence` | 把本次会话的证据（截图、日志、报告、差异图 + 现场日志 + state.json）打成一个 ZIP，返回文件名与下载路径 | 操作控制 |
 | `android_report` | 取回本次会话最近一次用例报告（结论、逐步结果与截图证据），不重复执行 | 操作控制 |
 
 工具在 Host 进程内直接调用 `Adb`，不经过浏览器；`android_screen` 的 PNG 与 `android_log` 的文本只落在本机临时目录，随会话结束清理。UI dump 写到 `/sdcard/dsh-ui.xml` 读取后立即删除。
