@@ -227,6 +227,7 @@ function Snapshots({ t, a, run, poll, start }) {
   const [caseError, setCaseError] = useState('')
   // 队列结果：全部跑完是 passed，中途停下说明卡在哪一份。图省事只保留这一次。
   const [caseQueue, setCaseQueue] = useState(null)
+  const [caseExplore, setCaseExplore] = useState(null)
   // 本次运行的参数值：选中的用例声明了参数才有内容，默认值来自文件。
   const [caseArgs, setCaseArgs] = useState({})
   // V0.6 用例库：清单 + 编辑器草稿 + 本次会话的运行历史（回放用）。
@@ -520,6 +521,28 @@ function Snapshots({ t, a, run, poll, start }) {
   async function replayCase(file) {
     setCaseWanted(file)
     await runCase(file)
+  }
+  // 探索：按步骤走，但遇到支付、删除、权限、会话这类高风险界面就停下、
+  // 截图留证、把控制权交还人工——不自动确认任何弹窗。
+  async function runExplore(file = caseWanted) {
+    if (caseBusy || !file) return
+    setCaseBusy(true)
+    setCaseError('')
+    setCaseExplore(null)
+    try {
+      const value = await latest.current('caseExplore', {
+        key, sid, file,
+        ...(Object.keys(caseArgs).length ? { params: caseArgs } : {}),
+      })
+      if (!live.current || !value?.report) return
+      setCaseInfo({ report: value.report, file: value.file })
+      setCaseExplore(value.explore ?? null)
+      loadHistory()
+    } catch (error) {
+      if (live.current) setCaseError(error.message)
+    } finally {
+      if (live.current) setCaseBusy(false)
+    }
   }
   // 队列：cases/ 里全部用例按文件名顺序跑，第一份不是 passed 就停。
   async function runQueue() {
@@ -1170,9 +1193,16 @@ function Snapshots({ t, a, run, poll, start }) {
               {(lib ?? []).map(name => <option key={name} value={name}>{name}</option>)}
             </select>
           </label>
-          <button disabled={!allowed || caseBusy || !caseWanted} onClick={() => runCase()}>
-            {caseBusy ? t('执行中…', 'Running…') : t('运行用例', 'Run case')}
-          </button>
+            <button disabled={!allowed || caseBusy || !caseWanted} onClick={() => runCase()}>
+              {caseBusy ? t('执行中…', 'Running…') : t('运行用例', 'Run case')}
+            </button>
+            <button
+              disabled={!allowed || caseBusy || !caseWanted}
+              title={t('遇到支付、删除、权限、会话这类界面就停下，交还人工', 'Stops at payment, delete, permission or sign-out screens and hands control back')}
+              onClick={() => runExplore()}
+            >
+              {t('探索运行', 'Explore')}
+            </button>
           {caseBusy && <button className="dsa-danger" onClick={cancelCase}>{t('取消', 'Cancel')}</button>}
           <button disabled={!allowed || caseBusy || libBusy} onClick={loadLib}>{t('刷新清单', 'Reload list')}</button>
           <button disabled={!allowed || caseBusy || !lib?.length} onClick={runQueue}>
@@ -1219,6 +1249,13 @@ function Snapshots({ t, a, run, poll, start }) {
           </>
         )}
         {caseError && <p className="dsa-warn" role="alert">{caseError}</p>}
+        {caseExplore && (
+          <p className="dsa-warn" role="status">
+            {caseExplore.halted
+              ? `${t('探索已停下', 'Exploration stopped')} · ${t('第', 'step')} ${caseExplore.halted.index + 1} ${t('步命中「', 'hit "')}${caseExplore.halted.kind}${t('」，已把控制权交还人工', '" — control handed back')}${caseExplore.halted.text ? `：${caseExplore.halted.text}` : ''}`
+              : `${t('探索走完全部', 'Explored all')} ${caseExplore.reached}/${caseExplore.total} ${t('步，没有遇到高风险界面。', 'steps without hitting a risky screen.')}`}
+          </p>
+        )}
         {caseQueue && (
           <div role="status" style={{ fontSize: 13, marginTop: 8 }}>
             <p style={{ margin: '0 0 4px' }}>

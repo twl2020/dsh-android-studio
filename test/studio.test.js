@@ -950,3 +950,36 @@ test('V0.6 用例步：长按/按键/文字最终都落在 adb 认识的四种�
   assert.equal(cn.report.conclusion, 'failed')
   assert.match(cn.report.failure, /只支持/)
 })
+
+
+test('V0.6 探索：走到支付页就停下，不自动确认，截图交还人工', async () => {
+  const { studio } = previewStudio()
+  await mkdir(studio.cases, { recursive: true })
+  await writeFile(join(studio.cases, 'pay.json'), JSON.stringify({
+    name: '走到支付',
+    steps: [{ do: 'tap', x: 10, y: 20 }, { do: 'wait', ms: 5 }, { do: 'tap', x: 30, y: 40 }],
+  }))
+  let dumps = 0
+  studio.adb.uiTree = async () => {
+    dumps += 1
+    return dumps === 1
+      ? [{ text: '首页', desc: '', id: '', center: { x: 1, y: 1 } }]
+      : [{ text: '确认支付', desc: '', id: '', center: { x: 1, y: 1 } }]
+  }
+  const out = await studio.execute({ op: 'caseExplore', view: VIEW, key: 'key-1', sid: 'sid-1', file: 'pay.json' })
+  assert.equal(out.report.conclusion, 'blocked')
+  assert.equal(out.report.passed, 2)
+  assert.equal(out.report.total, 3)
+  assert.equal(out.report.explore.halted.index, 2)
+  assert.equal(out.report.explore.halted.kind, '支付')
+  assert.match(out.report.explore.halted.file, /^explore-stop-[\dTZ-]+\.png$/)
+  assert.match(out.file.name, /^explore-[\dTZ-]+\.json$/)
+  assert.equal(out.explore.halted.kind, '支付')
+  assert.equal(studio.active.caseHistory[0].via, 'explore')
+  // 低风险路径跑完就是 passed，一次截图都不会多拍
+  studio.adb.uiTree = async () => [{ text: '首页', desc: '', id: '', center: { x: 1, y: 1 } }]
+  const ok = await studio.execute({ op: 'caseExplore', view: VIEW, key: 'key-1', sid: 'sid-1', file: 'pay.json' })
+  assert.equal(ok.report.conclusion, 'passed')
+  assert.equal(ok.report.explore.halted, null)
+  assert.equal(ok.report.passed, 3)
+})
