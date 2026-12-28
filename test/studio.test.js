@@ -166,7 +166,12 @@ function previewStudio({ png = 2400 /* height of a 1080×2400 frame */, scope = 
     },
     rotation: async () => 1,
     focus: async () => 'com.miui.home/.launcher',
-    input: async (device, action, argv) => { calls.push({ device, action, argv }) },
+    // 和真 adb 一样的动作白名单：动作名写错必须在这里就暴露，而不是等上真机
+    // （用例的 key/long 曾经直接把 adb 不认识的动词传下去，真机上才报「输入参数无效」）。
+    input: async (device, action, argv) => {
+      if (!['text', 'tap', 'swipe', 'keyevent'].includes(action)) throw new Error('输入参数无效，请重新操作')
+      calls.push({ device, action, argv })
+    },
     inspect: async () => 'verified',
     // V0.3 recording never streams to the browser: it writes on the phone,
     // pulls the MP4 and deletes the phone copy.
@@ -817,19 +822,21 @@ test('V0.6 参数：运行覆盖值替换进步骤，报告带实际参数，未
   await mkdir(studio.cases, { recursive: true })
   await writeFile(join(studio.cases, 'param.json'), JSON.stringify({
     name: '参数用例',
-    params: { who: '默认值', tag: 'home' },
-    steps: [{ do: 'text', text: '你好 {{who}}' }, { do: 'expect', kind: 'text', text: '标签 {{tag}}', timeout: 500 }],
+    params: { who: 'default', tag: 'home' },
+    // 文字走 adb input text，只能是 ASCII：参数本身也可以是英文/数字。
+    steps: [{ do: 'text', text: 'hi {{who}}' }, { do: 'expect', kind: 'text', text: '标签 {{tag}}', timeout: 500 }],
   }))
   studio.adb.uiTree = async () => [{ text: '标签 home', desc: '', id: '', center: { x: 60, y: 40 } }]
 
   const out = await studio.execute({
     op: 'caseRun', view: VIEW, key: 'key-1', sid: 'sid-1', file: 'param.json',
-    params: { who: '李四' },
+    params: { who: 'lisi' },
   })
   assert.equal(out.report.conclusion, 'passed')
   // 默认值 + 覆盖值合在一起，按字符串写进报告。
-  assert.deepEqual(out.report.params, { who: '李四', tag: 'home' })
-  assert.deepEqual(calls.find(call => call.action === 'text').argv, ['你好 李四'])
+  assert.deepEqual(out.report.params, { who: 'lisi', tag: 'home' })
+  // 空格按 input text 的规矩传成 %s。
+  assert.deepEqual(calls.find(call => call.action === 'text').argv, ['hi%slisi'])
 
   await assert.rejects(studio.execute({
     op: 'caseRun', view: VIEW, key: 'key-1', sid: 'sid-1', file: 'param.json',
@@ -837,8 +844,7 @@ test('V0.6 参数：运行覆盖值替换进步骤，报告带实际参数，未
   }), /没有在用例里声明/)
 })
 
-test('V0.6 队列：按文件名顺序跑，第一份不通过就停下，没跑的不进结果', async () => {
-  const { studio } = previewStudio()
+test('V0.6 队列：按文件名顺序跑，第一份不通过就停下，没跑的不进结果', async () => {  const { studio } = previewStudio()
   await mkdir(studio.cases, { recursive: true })
   await writeFile(join(studio.cases, 'a-pass.json'), JSON.stringify({
     name: '通过的用例', steps: [{ do: 'wait', ms: 10 }],
@@ -872,4 +878,32 @@ test('V0.6 队列：按文件名顺序跑，第一份不通过就停下，没跑
   const clean = await studio.execute({ op: 'caseQueue', view: VIEW, key: 'key-1', sid: 'sid-1' })
   assert.equal(clean.queue.conclusion, 'passed')
   assert.deepEqual(clean.queue.skipped, [])
+})
+
+test('V0.6 用例步：长按/按键/文字最终都落在 adb 认识的四种动作上', async () => {
+  const { studio, calls } = previewStudio()
+  await mkdir(studio.cases, { recursive: true })
+  await writeFile(join(studio.cases, 'input.json'), JSON.stringify({
+    name: '输入动作',
+    steps: [
+      { do: 'long', x: 10, y: 20 },
+      { do: 'key', name: 'RECENTS' },
+      { do: 'text', text: 'hi there' },
+    ],
+  }))
+  const out = await studio.execute({ op: 'caseRun', view: VIEW, key: 'key-1', sid: 'sid-1', file: 'input.json' })
+  assert.equal(out.report.conclusion, 'passed')
+  // 长按 = 同点 swipe(1000)；RECENTS 换成按键码；空格按 input text 的规矩转 %s。
+  assert.deepEqual(calls.map(call => [call.action, call.argv]), [
+    ['swipe', ['10', '20', '10', '20', '1000']],
+    ['keyevent', ['KEYCODE_APP_SWITCH']],
+    ['text', ['hi%sthere']],
+  ])
+  // 中文进不了 adb input text：在 escapeText 就拒绝，而不是发到设备上才失败。
+  await writeFile(join(studio.cases, 'cn.json'), JSON.stringify({
+    name: '中文用例', steps: [{ do: 'text', text: '中文' }],
+  }))
+  const cn = await studio.execute({ op: 'caseRun', view: VIEW, key: 'key-1', sid: 'sid-1', file: 'cn.json' })
+  assert.equal(cn.report.conclusion, 'failed')
+  assert.match(cn.report.failure, /只支持/)
 })

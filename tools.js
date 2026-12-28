@@ -2,6 +2,7 @@
 // the phone still shows a consent sheet, the scope still gates what a call may
 // do, and nothing here can act without a live, human-approved session.
 import { basename } from 'node:path'
+import { escapeText } from './lib/screen.js'
 
 const text = value => [{ type: 'text', text: value }]
 const json = value => text(JSON.stringify(value, null, 2))
@@ -132,7 +133,7 @@ export function androidTools(studio) {
         if (action === 'text') {
           const value = typeof args.text === 'string' ? args.text : ''
           if (!value) throw new Error('text 操作需要 text 参数。')
-          await studio.toolPress('text', [value])
+          await studio.toolPress('text', [escapeText(value)])
           return { note: `已输入 ${value.length} 个字符。` }
         }
         if (action === 'key') {
