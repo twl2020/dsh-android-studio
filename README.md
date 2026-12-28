@@ -409,6 +409,18 @@ npm run build     # 重新打包 client.js
 
 **权衡**：授权不再随页面消失而失效。安全性由三处兜底——手机端常驻通知可随时停、电脑端「立即停止」、插件卸载即结束；手机端心跳一断（失联）也仍然会结束并清除授权。
 
+### 8.17 投屏里点屏幕报「请求格式不正确」（V0.2，2026-12-28）
+
+**现象**：实时投屏时单击画面，面板提示「请求格式不正确。」，手机没反应；按键、文字输入正常。
+
+**根因**：主控端 `validate()` 要求每个字段都是字符串（`typeof body[key] !== 'string'` 就整条拒绝），而面板的点击/滑动把归一化坐标当数字发（`send('tap', { nx: round(pos.nx), ny: round(pos.ny) })`，`round()` 返回 number）。`duration` 在长按分支里恰好写成了 `'900'`，所以同类操作表现不一致，排查时容易被误导。
+
+**修法**：在唯一出口处统一收敛——`ui/use-studio.js post()` 把 params 里的原始值转成字符串后再发（对象原样透传，`caseRun` 的 `params` 不受影响），调用点不必各自记得 `String()`。主控端保持严格字符串契约不变。
+
+**可观测性**：`lib/studio.js validate()` 拒绝请求时打一行 `[dsa] rejected <op>: fields=… bad=…`，把出问题的字段名写进日志，下次不用靠猜。
+
+**验证**：构建产物 `client.js` 145368 B；单测 135 例仍全过（该缺陷只在浏览器与服务端交界处，属打包后的行为，靠重建 + 真机复测覆盖）。
+
 ## 9. 依赖与许可
 
 - 运行依赖：DSH 客户端注入 `dsh-client-connection / locale / ui-layout / ui-sidebar`；Host 注入 `connection / credentials / tools`。

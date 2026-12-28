@@ -1,10 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 async function post(view, op, params, signal) {
+  // 主控端只收字符串字段：坐标、毫秒、时长这些在面板里是数字，直接发出去
+  // 会被 validate 判成「请求格式不正确」。在这里统一转成字符串，别让每个
+  // 调用点各自记得 String()。对象（caseRun 的 params）原样透传。
+  const body = { view, op }
+  for (const [name, value] of Object.entries(params ?? {})) {
+    if (value === undefined || value === null) continue
+    body[name] = typeof value === 'object' ? value : String(value)
+  }
   const response = await fetch('/api/android-studio', {
     method: 'POST', mode: 'same-origin', credentials: 'same-origin', cache: 'no-store',
     headers: { 'Content-Type': 'application/json', 'X-DSH-Android': '1' },
-    body: JSON.stringify({ view, op, ...params }), signal, keepalive: op === 'leave',
+    body: JSON.stringify(body), signal, keepalive: op === 'leave',
   })
   if (response.status === 401 || response.status === 403) throw new Error('local')
   const result = await response.json()

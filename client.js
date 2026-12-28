@@ -1774,13 +1774,18 @@ function Snapshots({ t, a, run, poll, start }) {
 // ui/use-studio.js
 var import_react4 = require("react");
 async function post(view, op, params, signal) {
+  const body = { view, op };
+  for (const [name, value] of Object.entries(params ?? {})) {
+    if (value === void 0 || value === null) continue;
+    body[name] = typeof value === "object" ? value : String(value);
+  }
   const response = await fetch("/api/android-studio", {
     method: "POST",
     mode: "same-origin",
     credentials: "same-origin",
     cache: "no-store",
     headers: { "Content-Type": "application/json", "X-DSH-Android": "1" },
-    body: JSON.stringify({ view, op, ...params }),
+    body: JSON.stringify(body),
     signal,
     keepalive: op === "leave"
   });
