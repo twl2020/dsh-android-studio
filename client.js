@@ -2300,8 +2300,9 @@ function Workbench({ t }) {
   const addingSid = a?.sid;
   (0, import_react5.useEffect)(() => {
     setAdding(false);
+    choose("");
   }, [addingSid]);
-  const chosen = a?.key || choice;
+  const chosen = choice || a?.key;
   const row = data?.devices?.find((d) => d.key === chosen);
   const busy = Boolean(pending || data?.busy || data?.cleaning || offline);
   const ready = data?.windows && data.version && data.apk && !data.registryError;
@@ -2324,9 +2325,10 @@ function Workbench({ t }) {
     else if (yes) run("forget", { key: row2.key, sid });
   }
   const actions = { pair: t("正在配对", "Pairing"), connect: t("正在连接", "Connecting"), scan: t("正在查找设备", "Finding devices"), open: t("正在验证安全连接", "Checking secure link"), inspect: t("正在核对安装包", "Checking APK"), install: t("正在安装，请留意手机上的系统提示", "Installing. Check system prompts on the phone") };
-  return h("div", { className: "dsa" }, h("style", null, studio_default), h("header", null, h("div", { className: "dsa-wrap dsa-row" }, h("h1", null, h(Icon, { size: 23 }), t("安卓真机助手", "Android device assistant"), h("small", null, "V0.2")), a ? h("div", { className: "dsa-actions" }, a.phase === "active" && a.owner && h("button", { onClick: () => run("pause", { key: a.key, sid: a.sid }) }, h(Icon, { name: "pause" }), t("暂停", "Pause")), h("button", { className: "dsa-danger", disabled: a.phase === "stopping", onClick: () => run("stop", { key: a.key, sid: a.sid }) }, h(Icon, { name: "stop" }), t("立即停止", "Stop now"))) : h("span", { className: "dsa-label" }, h(Icon, { name: "lock" }), t("仅本机 · 人工授权与操作", "Local · Human-approved and human-operated")))), h("div", { className: "dsa-scroll" }, h("div", { className: "dsa-wrap" }, offline && h("div", { className: "dsa-banner dsa-error", role: "alert" }, problem(t, offline), h("button", { onClick: refresh }, t("重试", "Retry"))), !data && !offline && h("progress", { "aria-label": t("加载环境", "Checking environment") }), data && h(import_react5.Fragment, null, h(Environment, { t, data, busy: busy || !!a, retry: () => run("probe") }), h("div", { className: "dsa-grid" }, h(Devices, { t, data, ready, chosen, busy: busy || !!a, scan, select: (key) => {
+  return h("div", { className: "dsa" }, h("style", null, studio_default), h("header", null, h("div", { className: "dsa-wrap dsa-row" }, h("h1", null, h(Icon, { size: 23 }), t("安卓真机助手", "Android device assistant"), h("small", null, "V0.2")), a ? h("div", { className: "dsa-actions" }, a.phase === "active" && a.owner && h("button", { onClick: () => run("pause", { key: a.key, sid: a.sid }) }, h(Icon, { name: "pause" }), t("暂停", "Pause")), h("button", { className: "dsa-danger", disabled: a.phase === "stopping", onClick: () => run("stop", { key: a.key, sid: a.sid }) }, h(Icon, { name: "stop" }), t("立即停止", "Stop now"))) : h("span", { className: "dsa-label" }, h(Icon, { name: "lock" }), t("仅本机 · 人工授权与操作", "Local · Human-approved and human-operated")))), h("div", { className: "dsa-scroll" }, h("div", { className: "dsa-wrap" }, offline && h("div", { className: "dsa-banner dsa-error", role: "alert" }, problem(t, offline), h("button", { onClick: refresh }, t("重试", "Retry"))), !data && !offline && h("progress", { "aria-label": t("加载环境", "Checking environment") }), data && h(import_react5.Fragment, null, h(Environment, { t, data, busy: busy || !!a, retry: () => run("probe") }), h("div", { className: "dsa-grid" }, h(Devices, { t, data, ready, chosen, busy, scan, select: (key) => {
     clear();
     choose(key);
+    if (a) setAdding(true);
   }, add: () => {
     clear();
     choose("");
@@ -2369,7 +2371,7 @@ function Workbench({ t }) {
         adding ? t("收起添加设备", "Close") : t("＋ 添加设备", "＋ Add device")
       )
     ),
-    adding && h(Guard, { t, where: "添加设备" }, h(Connect, { t, busy, run, scan, hasRows: data.devices.some((d) => d.available) })),
+    adding && (row && row.key !== a.key ? h(Guard, { t, where: "添加设备" }, h(Helper, { key: row.key, t, row, apk: data.apk, busy, run, confirm })) : h(Guard, { t, where: "添加设备" }, h(Connect, { t, busy, run, scan, hasRows: data.devices.some((d) => d.available) }))),
     h(Guard, { t, where: "会话面板" }, h(SessionPanel, { key: a.sid, a, apks: data.apks, row, t, run, poll, busy, confirm }))
   ) : !ready ? h("p", null, t("请先解决上面的环境检查问题。", "Resolve the environment issues above first.")) : row ? h(Helper, { t, row, apk: data.apk, busy, run, confirm }) : h(Connect, { t, busy, run, scan, hasRows: data.devices.some((d) => d.available) }))), h("footer", null, h(Icon, { name: "shield" }), h("span", null, t("系统配对、助手绑定与本次授权相互独立。停止或解绑不会撤销 Android 的调试信任；可在开发者选项中忘记电脑。", "System pairing, assistant pairing and session approval are separate. To revoke Android debugging trust, forget the computer in Developer options.")))))), action && h(Confirmation, { t, action, close: settle, busy }));
 }
