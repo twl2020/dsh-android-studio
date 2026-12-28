@@ -2133,8 +2133,8 @@ var studio_default = `.dsa {
 .dsa-result p { margin: 2px 0 0; }
 .dsa-progress { color: var(--muted); font-size: 13px; }
 .dsa-screen { margin: 14px 0 10px; border: 1px solid var(--edge); border-radius: 12px; overflow: hidden; background: #000; max-height: 60vh; }
-.dsa-screen img { display: block; width: 100%; height: 100%; object-fit: contain; }\r
-/* 切换设备时的占位帧：浅模糊压暗，明显不是实时画面，但比黑屏友好。 */\r
+.dsa-screen img { display: block; width: 100%; height: 100%; object-fit: contain; }
+/* 切换设备时的占位帧：浅模糊压暗，明显不是实时画面，但比黑屏友好。 */
 .dsa-poster { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; filter: blur(2px) brightness(.75); }
 .dsa-screen.dsa-interactive img { touch-action: none; cursor: crosshair; }
 .dsa-preview:fullscreen { background: var(--paper); color: var(--ink); padding: 16px; overflow: auto; display: flex; flex-direction: column; gap: 8px; }
@@ -2185,16 +2185,16 @@ var studio_default = `.dsa {
   .dsa-steps span:not(:last-child) { flex: initial; }
   .dsa-steps span { gap: 4px; font-size: 11px; }
   .dsa-pills { display: flex; margin: 5px 0 0; gap: 10px; }
-}\r
-\r
-.dsa-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 12px; }\r
-.dsa-tab { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; }\r
-.dsa-tab[data-on="true"] { border-color: var(--accent); color: var(--text); background: var(--accent-soft, rgba(90,140,255,.12)); }\r
-.dsa-tab small { color: var(--muted); font-size: 11px; }\r
-.dsa-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--line); }\r
-.dsa-dot[data-phase="active"] { background: #35c26b; }\r
-.dsa-dot[data-phase="waiting"] { background: #d9a142; }\r
-\r
+}
+
+.dsa-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 12px; }
+.dsa-tab { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; }
+.dsa-tab[data-on="true"] { border-color: var(--accent); color: var(--text); background: var(--accent-soft, rgba(90,140,255,.12)); }
+.dsa-tab small { color: var(--muted); font-size: 11px; }
+.dsa-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--line); }
+.dsa-dot[data-phase="active"] { background: #35c26b; }
+.dsa-dot[data-phase="waiting"] { background: #d9a142; }
+
 `;
 
 // ui/main.jsx
