@@ -1209,3 +1209,17 @@ test('V1.0 路由：带 sid 的操作落在后台会话上，返回它自己的�
   assert.equal(studio.pick('sid-behind', 'key-2'), focused)
   assert.equal(studio.pick(undefined, 'key-1'), focused)
 })
+
+test('V1.0 授权：登记在册的后台会话同样能过 authorize，陌生的不行', () => {
+  const studio = makeStudio()
+  const lease = new AbortController()
+  const base = { sid: 'sid-bg', phase: 'active', scope: 'preview', grant: {}, lease: { signal: lease.signal },
+    live: () => true, snapshot: () => ({}) }
+  const behind = { key: 'key-1', view: VIEW, seen: 0, device: { serial: 'R58M000BBBB' }, session: base }
+  const focused = { ...behind, session: { ...base, sid: 'sid-front' } }
+  studio.sessions.set('sid-bg', behind)
+  studio.active = focused
+
+  assert.equal(studio.authorize(behind), lease.signal, '后台会话照样有授权')
+  assert.throws(() => studio.authorize({ ...behind, session: { ...base, sid: 'sid-x' } }), /授权预览画面/)
+})

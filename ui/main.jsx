@@ -129,6 +129,10 @@ function Workbench({ t }) {
   const [action, confirm] = useState(null);
   const [dismissed, dismiss] = useState(0);
   const [warnDismissed, dismissWarn] = useState(false);
+  const [adding, setAdding] = useState(false);
+  // 连上新手机会换 sid：自动收起添加表单，别让面板一直敞着。
+  const addingSid = a?.sid;
+  useEffect(() => { setAdding(false) }, [addingSid]);
   const a = data?.active;
   const chosen = a?.key || choice;
   // 防御：只要某次动作回了不含 devices 的状态，这里就会把整个面板炸掉。
@@ -166,6 +170,11 @@ function Workbench({ t }) {
       onClick: () => { if (!tab.focused) run("switch", { key: tab.key, sid: tab.sid }); } },
     h("span", { className: "dsa-dot", "data-phase": tab.phase }), tab.serial8 || String(tab.serial || "").slice(-8),
     h("small", null, scopeName(t, tab.scope))))),
+  (data.tabs || []).length >= 1 && h("div", { className: "dsa-tabs dsa-tabs-add" },
+    h("button", { type: "button", className: "dsa-tab", "data-on": adding,
+      onClick: () => setAdding((was) => !was) },
+    adding ? t("收起添加设备", "Close") : t("＋ 添加设备", "＋ Add device"))),
+  adding && h(Guard, { t, where: '添加设备' }, h(Connect, { t, busy, run, scan, hasRows: data.devices.some((d) => d.available) })),
   h(Guard, { t, where: '会话面板' }, h(SessionPanel, { key: a.sid, a, apks: data.apks, row, t, run, poll, busy, confirm }))) : !ready ? h("p", null, t("请先解决上面的环境检查问题。", "Resolve the environment issues above first.")) : row ? h(Helper, { t, row, apk: data.apk, busy, run, confirm }) : h(Connect, { t, busy, run, scan, hasRows: data.devices.some((d) => d.available) }))), h("footer", null, h(Icon, { name: "shield" }), h("span", null, t("系统配对、助手绑定与本次授权相互独立。停止或解绑不会撤销 Android 的调试信任；可在开发者选项中忘记电脑。", "System pairing, assistant pairing and session approval are separate. To revoke Android debugging trust, forget the computer in Developer options.")))))), action && h(Confirmation, { t, action, close: settle, busy }));
 }
 var inject = ["slots", "locale"];

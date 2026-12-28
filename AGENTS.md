@@ -6,7 +6,7 @@
 
 ## 常用命令
 
-- `npm test`：node --test，全量回归（当前 144 例）。
+- `npm test`：node --test，全量回归（当前 145 例）。
 - `npm run build`：生成 `client.js`，改 `ui/` 后必须重新构建才生效。
 
 ## 临时脚本
