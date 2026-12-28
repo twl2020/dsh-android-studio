@@ -6,7 +6,7 @@
 
 ## 常用命令
 
-- `npm test`：node --test，全量回归（当前 147 例）。
+- `npm test`：node --test，全量回归（当前 148 例）。
 - `npm run build`：生成 `client.js`，改 `ui/` 后必须重新构建才生效。
 - `ui/` 源码必须存成 **LF**（`.gitattributes` 已钉 `ui/** text eol=lf`）：esbuild 会把源码里的换行原样带进 `client.js`，工作区一旦混入 CRLF，CI 的「构建后无差异」检查就会红。
 

@@ -1223,3 +1223,27 @@ test('V1.0 授权：登记在册的后台会话同样能过 authorize，陌生�
   assert.equal(studio.authorize(behind), lease.signal, '后台会话照样有授权')
   assert.throws(() => studio.authorize({ ...behind, session: { ...base, sid: 'sid-x' } }), /授权预览画面/)
 })
+test('V1.0 用例历史：按设备落盘，重开 Studio 也能回放', async () => {
+  const files = join(tmpdir(), `dsa-hist-${randomUUID().slice(0, 8)}`)
+  const studio = new Studio({
+    store: fakeStore(), adb: fakeAdb(), windows: true, now: () => 0, files,
+    getRelease: async () => ({ meta: { packageName: 'dev.dsh.androidassistant', version: '0.1.0', sha256: 'b'.repeat(64), signer: 'c'.repeat(64) }, read: async () => Buffer.alloc(0) }),
+  })
+  const entry = { device: { serial: SERIAL }, session: { sid: 'sid-1' } }
+  const record = (at, conclusion) => ({ file: 'smoke.json', name: 'smoke', conclusion, passed: 1, total: 1, at, via: 'single', report: { name: `report-${at}.json`, size: 10 }, shots: [`shot-${at}.png`] })
+
+  await studio.archiveAdd(entry, record(100, 'passed'))
+  await studio.archiveAdd(entry, record(200, 'failed'))
+  assert.deepEqual(entry.caseHistory.map(row => row.at), [200, 100], '新记录在前')
+  assert.deepEqual(await studio.archiveList(SERIAL).then(rows => rows.map(row => row.at)), [200, 100])
+  assert.deepEqual(await studio.archiveList('别的序列号'), [], '不串到别的设备')
+
+  // 同一份 files 目录重开一个 Studio：历史照样读得到（面板刷新/重启 DSH 的情形）。
+  const again = new Studio({
+    store: fakeStore(), adb: fakeAdb(), windows: true, now: () => 0, files,
+    getRelease: async () => ({ meta: { packageName: 'dev.dsh.androidassistant', version: '0.1.0', sha256: 'b'.repeat(64), signer: 'c'.repeat(64) }, read: async () => Buffer.alloc(0) }),
+  })
+  const rows = await again.archiveList(SERIAL)
+  assert.deepEqual(rows.map(row => row.conclusion), ['failed', 'passed'])
+  assert.equal(rows[0].serial, SERIAL, '落盘记录带设备序列号')
+})
