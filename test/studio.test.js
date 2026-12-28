@@ -146,7 +146,44 @@ test('T03: 未到 active 阶段的会话也不会因为面板离开被结束', a
   studio.active = entry
   studio.abandon(entry)
   assert.equal(entry.session.stopVia, undefined, '离开面板不等于放弃这次会话')
-  assert.equal(studio.active, entry)
+	assert.equal(studio.active, entry)
+})
+
+test('T03: 面板重新挂载后能把还活着的会话接回来', async () => {
+  const OLD = '11111111-2222-3333-4444-555555555555'
+  const NEW = '66666666-7777-8888-9999-aaaaaaaaaaaa'
+  const studio = makeStudio()
+  await studio.scan()
+  const entry = fakeEntry(studio.snapshot('view').devices[0].key)
+  entry.view = OLD
+  entry.session = { ...entry.session, phase: 'active', live: () => true, sid: 'sid-active',
+    snapshot: () => ({ phase: 'active', sid: 'sid-active', scope: 'control' }) }
+  studio.active = entry
+  studio.abandon(entry) // 旧面板卸载时留下的缺席标记
+  assert.equal(studio.snapshot(NEW).active.owner, false)
+
+  await studio.execute({ op: 'status', view: NEW })
+  assert.equal(studio.active, entry, '会话本身没变，只是换了主人')
+  assert.equal(entry.view, NEW)
+  assert.equal(entry.absent, null, '回来就把缺席标记清掉')
+  assert.equal(studio.snapshot(NEW).active.owner, true, '新面板拿回控制权')
+})
+
+test('T03: 老面板还在发心跳时，另一个视图抢不走会话', async () => {
+  const OLD = '11111111-2222-3333-4444-555555555555'
+  const NEW = '66666666-7777-8888-9999-aaaaaaaaaaaa'
+  const studio = makeStudio()
+  await studio.scan()
+  const entry = fakeEntry(studio.snapshot('view').devices[0].key)
+  entry.view = OLD
+  entry.seen = studio.now()
+  entry.session = { ...entry.session, phase: 'active', live: () => true, sid: 'sid-active',
+    snapshot: () => ({ phase: 'active', sid: 'sid-active', scope: 'control' }) }
+  studio.active = entry
+
+  await studio.execute({ op: 'status', view: NEW })
+  assert.equal(entry.view, OLD, '两个面板同时活着时维持原主人')
+  assert.equal(studio.snapshot(NEW).active.owner, false)
 })
 
 // V0.2a preview: the frame must exist and be fresh before any input is sent.
