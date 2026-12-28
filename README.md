@@ -461,6 +461,22 @@ npm run build     # 重新打包 client.js
 
 **验证**：电脑端 137 例不变（性能用例扩成同时断言电量/温度/流量与「回环不计入」，并保留「缺失即 null」）；`client.js` 重建为 146678 B。
 
+### 8.21 投屏画质档位（V0.2，2026-12-29）
+
+**需求**：30 Mbps 在无线调试链路上不一定撑得住，掉帧时应该能降档，而不是只能忍着。
+
+**改动**：
+
+- `lib/adb.js` 新增 `VIDEO_QUALITIES`：`smooth`（长边 640 / 4 Mbps）、`standard`（960 / 8 Mbps）、`high`（1280 / 30 Mbps）。`videoSize()` 多接一个长边参数，宽高仍按 8 对齐。
+- `adb.video(…, quality = 'high')` 用档位同时决定 `--bit-rate` 与 `--size`：码率和分辨率一起降，手机上编码、浏览器解码都轻。
+- `lib/studio.js`：`quality` 走**可选字段**（与 `endVideo` 的 `reason` 同一种做法），老面板不传就按高清；传了非三档的值报「画质档位无效」，且不会占住投屏位。
+- 面板：投屏按钮左边一个「画质」下拉（流畅 4 Mbps / 标准 8 Mbps / 高清 30 Mbps），选择存 `localStorage`（`dsa-video-quality`），下段流生效；录制中禁用。
+- `[dsa] video opened` 日志多一个 `quality=` 字段，排查时能对上。
+
+**边界**：档位只在开流时生效，投屏中切换要退出重进；`endVideo` 与手势帧不受影响。
+
+**验证**：电脑端 137 例（新增「画质档位同时改码率与长边」（1080×2400 → 432×960 / 8 Mbps）与「档位无效被拒且不占位、缺省按高清」）；`client.js` 重建。
+
 ## 9. 依赖与许可
 
 - 运行依赖：DSH 客户端注入 `dsh-client-connection / locale / ui-layout / ui-sidebar`；Host 注入 `connection / credentials / tools`。

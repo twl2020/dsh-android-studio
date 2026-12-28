@@ -462,12 +462,21 @@ test('live video requires a preview grant, enforces one reader and honours lease
   await assert.rejects(studio.execute(request), /未授权/)
   session.scope = 'control'
   let signal
-  studio.adb.video = (_, task, release) => {
+  let grade
+  studio.adb.video = (_, task, release, _received, _display, quality = 'high') => {
     signal = task
+    grade = quality
     task.addEventListener('abort', release)
     return new ReadableStream()
   }
+  // 画质档位走可选字段：老面板不传按高清，传了就透传给 adb，乱传直接拒。
+  await assert.rejects(studio.execute({ ...request, quality: 'ultra' }), /画质档位无效/)
+  assert.equal(studio.active.video, undefined, '档位无效不应该占住投屏')
+  await studio.execute({ ...request, quality: 'standard' })
+  assert.equal(grade, 'standard')
+  await studio.execute({ ...request, op: 'endVideo' })
   await studio.execute(request)
+  assert.equal(grade, 'high', '不带 quality 时按高清')
   await assert.rejects(studio.execute(request), /投屏/)
   // Keys stay available on a live stream, but never inside a running gesture.
   studio.active.video.pressing = true

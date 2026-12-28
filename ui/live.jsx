@@ -9,7 +9,7 @@ import { liveRecordHint } from './messages.js'
 const SLOP = 24
 const HOLD_MS = 600
 
-export function Live({ t, a, run, leave }) {
+export function Live({ t, a, run, leave, quality = 'high' }) {
   const canvas = useRef(null), popup = useRef(null), panel = useRef(null)
   const [stats, setStats] = useState('')
   const [note, setNote] = useState('')
@@ -135,7 +135,7 @@ export function Live({ t, a, run, leave }) {
         try {
           // 收摊原因带回帧数：日志里一眼能看出到底是没出画面，还是画面好好的
           // 却被别的东西（刷新、父组件卸载）关掉了。
-          const response = await run.video({ key, sid }, part, stream,
+          const response = await run.video({ key, sid, quality }, part, stream,
             () => `${why || 'no-error'} · ${drawn} frames`)
           if (!part.aborted) await decode(response, part, frame => {
             ready()

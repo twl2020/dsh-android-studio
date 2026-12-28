@@ -475,7 +475,7 @@ function problem(t, error) {
 // ui/live.jsx
 var SLOP = 24;
 var HOLD_MS = 600;
-function Live({ t, a, run, leave }) {
+function Live({ t, a, run, leave, quality = "high" }) {
   const canvas = (0, import_react2.useRef)(null), popup = (0, import_react2.useRef)(null), panel = (0, import_react2.useRef)(null);
   const [stats, setStats] = (0, import_react2.useState)("");
   const [note, setNote] = (0, import_react2.useState)("");
@@ -615,7 +615,7 @@ function Live({ t, a, run, leave }) {
         }, { once: true });
         try {
           const response = await run.video(
-            { key, sid },
+            { key, sid, quality },
             part,
             stream2,
             () => `${why || "no-error"} · ${drawn} frames`
@@ -869,21 +869,38 @@ function AssertionSummary({ t, list }) {
 function Preview({ t, a, run, poll }) {
   const [video, setVideo] = (0, import_react3.useState)(false);
   const [warning, setWarning] = (0, import_react3.useState)("");
+  const [quality, setQuality] = (0, import_react3.useState)(() => {
+    try {
+      const saved = window.localStorage.getItem("dsa-video-quality");
+      return ["smooth", "standard", "high"].includes(saved) ? saved : "high";
+    } catch {
+      return "high";
+    }
+  });
+  const grade = (value) => {
+    setQuality(value);
+    try {
+      window.localStorage.setItem("dsa-video-quality", value);
+    } catch {
+    }
+  };
   if (video) return /* @__PURE__ */ import_react3.default.createElement(
     Live,
     {
       t,
       a,
       run,
+      quality,
       leave: (failed, reason) => {
         setWarning(failed ? String(reason ?? "") : "");
         setVideo(false);
       }
     }
   );
-  return /* @__PURE__ */ import_react3.default.createElement(import_react3.default.Fragment, null, warning !== "" && /* @__PURE__ */ import_react3.default.createElement("p", { role: "status", className: "dsa-warn" }, t("实时流已断开，已切回截图预览。", "Live stream ended. Back to snapshots."), warning ? `（${warning}）` : ""), /* @__PURE__ */ import_react3.default.createElement(Snapshots, { t, a, run, poll, start: () => setVideo(true) }));
+  return /* @__PURE__ */ import_react3.default.createElement(import_react3.default.Fragment, null, warning !== "" && /* @__PURE__ */ import_react3.default.createElement("p", { role: "status", className: "dsa-warn" }, t("实时流已断开，已切回截图预览。", "Live stream ended. Back to snapshots."), warning ? `（${warning}）` : ""), /* @__PURE__ */ import_react3.default.createElement(Snapshots, { t, a, run, poll, start: () => setVideo(true), quality, grade }));
 }
-function Snapshots({ t, a, run, poll, start }) {
+function Snapshots({ t, a, run, poll, start, quality = "high", grade = () => {
+} }) {
   const [shot, setShot] = (0, import_react3.useState)(null);
   const [note, setNote] = (0, import_react3.useState)("");
   const [busy, setBusy] = (0, import_react3.useState)(false);
@@ -1494,7 +1511,18 @@ function Snapshots({ t, a, run, poll, start }) {
       tx: Math.max(0, (last.txBytes - prev.txBytes) / seconds)
     };
   })();
-  return /* @__PURE__ */ import_react3.default.createElement("div", { ref: panel, className: "dsa-block dsa-preview" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "dsa-row" }, /* @__PURE__ */ import_react3.default.createElement("h3", null, /* @__PURE__ */ import_react3.default.createElement(Icon, { name: "display" }), t("低频预览 · 仅本机", "Low-rate preview · local only")), /* @__PURE__ */ import_react3.default.createElement("div", { className: "dsa-actions" }, /* @__PURE__ */ import_react3.default.createElement("button", { className: "dsa-primary", disabled: busy || recording || a.recording, onClick: start }, allowed ? t("实时投屏 · 可操作", "Live · interactive") : t("实时投屏 · 只读", "Live · view only")), taken && /* @__PURE__ */ import_react3.default.createElement("button", { onClick: () => transfer(false) }, t("收回操作权", "Take back control")), /* @__PURE__ */ import_react3.default.createElement("button", { onClick: detach }, detached ? t("关闭独立窗口", "Close window") : t("独立窗口", "Open window")), full && /* @__PURE__ */ import_react3.default.createElement("button", { className: "dsa-danger", onClick: () => run("stop", { key, sid }) }, t("立即停止", "Stop now")), document.fullscreenEnabled && /* @__PURE__ */ import_react3.default.createElement("button", { onClick: async () => {
+  return /* @__PURE__ */ import_react3.default.createElement("div", { ref: panel, className: "dsa-block dsa-preview" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "dsa-row" }, /* @__PURE__ */ import_react3.default.createElement("h3", null, /* @__PURE__ */ import_react3.default.createElement(Icon, { name: "display" }), t("低频预览 · 仅本机", "Low-rate preview · local only")), /* @__PURE__ */ import_react3.default.createElement("div", { className: "dsa-actions" }, /* @__PURE__ */ import_react3.default.createElement("label", { className: "dsa-mono", title: t("画质越高越清晰、越吃链路；无线调试卡顿时先降一档", "Higher quality is sharper but needs more bandwidth.") }, t("画质", "Quality"), /* @__PURE__ */ import_react3.default.createElement(
+    "select",
+    {
+      value: quality,
+      onChange: (event) => grade(event.target.value),
+      disabled: recording || a.recording,
+      style: { marginLeft: 4 }
+    },
+    /* @__PURE__ */ import_react3.default.createElement("option", { value: "smooth" }, t("流畅 4 Mbps", "Smooth 4 Mbps")),
+    /* @__PURE__ */ import_react3.default.createElement("option", { value: "standard" }, t("标准 8 Mbps", "Standard 8 Mbps")),
+    /* @__PURE__ */ import_react3.default.createElement("option", { value: "high" }, t("高清 30 Mbps", "HD 30 Mbps"))
+  )), /* @__PURE__ */ import_react3.default.createElement("button", { className: "dsa-primary", disabled: busy || recording || a.recording, onClick: start }, allowed ? t("实时投屏 · 可操作", "Live · interactive") : t("实时投屏 · 只读", "Live · view only")), taken && /* @__PURE__ */ import_react3.default.createElement("button", { onClick: () => transfer(false) }, t("收回操作权", "Take back control")), /* @__PURE__ */ import_react3.default.createElement("button", { onClick: detach }, detached ? t("关闭独立窗口", "Close window") : t("独立窗口", "Open window")), full && /* @__PURE__ */ import_react3.default.createElement("button", { className: "dsa-danger", onClick: () => run("stop", { key, sid }) }, t("立即停止", "Stop now")), document.fullscreenEnabled && /* @__PURE__ */ import_react3.default.createElement("button", { onClick: async () => {
     try {
       if (full) await document.exitFullscreen();
       else await panel.current.requestFullscreen();

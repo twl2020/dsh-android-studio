@@ -185,15 +185,26 @@ function AssertionSummary({ t, list }) {
 export function Preview({ t, a, run, poll }) {
   const [video, setVideo] = useState(false)
   const [warning, setWarning] = useState('')
-  if (video) return <Live t={t} a={a} run={run}
+  // 画质档位是一台机器一个手感：码率与长边一起降，无线调试链路吃不消时先降档。
+  const [quality, setQuality] = useState(() => {
+    try {
+      const saved = window.localStorage.getItem('dsa-video-quality')
+      return ['smooth', 'standard', 'high'].includes(saved) ? saved : 'high'
+    } catch { return 'high' }
+  })
+  const grade = (value) => {
+    setQuality(value)
+    try { window.localStorage.setItem('dsa-video-quality', value) } catch { /* 隐私模式下存不住，不影响本次 */ }
+  }
+  if (video) return <Live t={t} a={a} run={run} quality={quality}
     leave={(failed, reason) => { setWarning(failed ? String(reason ?? '') : ''); setVideo(false) }} />
   return <>
     {warning !== '' && <p role="status" className="dsa-warn">{t('实时流已断开，已切回截图预览。', 'Live stream ended. Back to snapshots.')}{warning ? `（${warning}）` : ''}</p>}
-    <Snapshots t={t} a={a} run={run} poll={poll} start={() => setVideo(true)} />
+    <Snapshots t={t} a={a} run={run} poll={poll} start={() => setVideo(true)} quality={quality} grade={grade} />
   </>
 }
 
-function Snapshots({ t, a, run, poll, start }) {
+function Snapshots({ t, a, run, poll, start, quality = 'high', grade = () => {} }) {
   const [shot, setShot] = useState(null)
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
@@ -876,6 +887,15 @@ function Snapshots({ t, a, run, poll, start }) {
       <div className="dsa-row">
         <h3><Icon name="display" />{t('低频预览 · 仅本机', 'Low-rate preview · local only')}</h3>
         <div className="dsa-actions">
+          <label className="dsa-mono" title={t('画质越高越清晰、越吃链路；无线调试卡顿时先降一档', 'Higher quality is sharper but needs more bandwidth.')}>
+            {t('画质', 'Quality')}
+            <select value={quality} onChange={(event) => grade(event.target.value)}
+              disabled={recording || a.recording} style={{ marginLeft: 4 }}>
+              <option value="smooth">{t('流畅 4 Mbps', 'Smooth 4 Mbps')}</option>
+              <option value="standard">{t('标准 8 Mbps', 'Standard 8 Mbps')}</option>
+              <option value="high">{t('高清 30 Mbps', 'HD 30 Mbps')}</option>
+            </select>
+          </label>
           <button className="dsa-primary" disabled={busy || recording || a.recording} onClick={start}>{allowed ? t('实时投屏 · 可操作', 'Live · interactive') : t('实时投屏 · 只读', 'Live · view only')}</button>
           {taken && <button onClick={() => transfer(false)}>{t('收回操作权', 'Take back control')}</button>}
           <button onClick={detach}>{detached ? t('关闭独立窗口', 'Close window') : t('独立窗口', 'Open window')}</button>

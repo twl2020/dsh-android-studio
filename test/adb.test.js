@@ -111,6 +111,12 @@ test('video binds transport, delivers raw bytes, and kills the producer on revok
   const cached = (await direct.adb.video(phone, ac.signal, () => {}, () => {},
     { width: 1080, height: 2400 })).getReader()
   assert.deepEqual((await cached.read()).value, raw)
+  // 降档：码率与长边一起降（流畅 4 Mbps / 640，标准 8 Mbps / 960，高清 30 Mbps / 1280）。
+  const standard = `${prefix}exec-out screenrecord --output-format=h264 --bit-rate 8000000 --size 432x960 --time-limit 170 -`
+  const lower = fixture({ [standard]: { out: raw } })
+  const graded = (await lower.adb.video(phone, ac.signal, () => {}, () => {},
+    { width: 1080, height: 2400 }, 'standard')).getReader()
+  assert.deepEqual((await graded.read()).value, raw, '画质档位同时改码率与长边')
   const pending = fixture({ [displays]: 'Display: mDisplayId=0\n cur=1080x2400 mRotation=0\n', [command]: null })
   const live = await pending.adb.video(phone, ac.signal, () => released++)
   ac.abort()
