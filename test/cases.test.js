@@ -246,3 +246,37 @@ test('V0.6 参数：没有参数时报告不出现 params 键', async () => {
   const report = await run(plan(base()), { act: async () => 'ok' })
   assert.equal('params' in report, false)
 })
+
+test('V0.6 游戏宏：tapRegion / waitStable / tapIf 被规范化', () => {
+  const built = plan({ name: '宏', steps: [
+    { do: 'tapRegion', region: 'bag' },
+    { do: 'waitStable' },
+    { do: 'waitStable', ms: 2000 },
+    { do: 'tapIf', x: 100, y: 200, color: [255, 200, 60] },
+    { do: 'tapIf', x: 1, y: 2, color: [0, 0, 0], tolerance: 8, timeout: 1000 },
+  ] })
+  assert.deepEqual(built.steps, [
+    { do: 'tapRegion', region: 'bag' },
+    { do: 'waitStable', ms: 5000 },
+    { do: 'waitStable', ms: 2000 },
+    { do: 'tapIf', x: 100, y: 200, color: [255, 200, 60], tolerance: 24, timeout: 5000 },
+    { do: 'tapIf', x: 1, y: 2, color: [0, 0, 0], tolerance: 8, timeout: 1000 },
+  ])
+})
+
+test('V0.6 游戏宏：坏输入一律给可读原因', () => {
+  // 区域名：小写开头、只含小写字母数字下划线连字符。
+  assert.throws(() => plan({ name: 'x', steps: [{ do: 'tapRegion', region: 'Bag' }] }), /小写区域名/)
+  assert.throws(() => plan({ name: 'x', steps: [{ do: 'tapRegion', region: 'a'.repeat(41) }] }), /小写区域名/)
+  assert.throws(() => plan({ name: 'x', steps: [{ do: 'tapRegion' }] }), /小写区域名/)
+  // waitStable：500–15000ms。
+  assert.throws(() => plan({ name: 'x', steps: [{ do: 'waitStable', ms: 400 }] }), /500–15000/)
+  assert.throws(() => plan({ name: 'x', steps: [{ do: 'waitStable', ms: 20000 }] }), /15000/)
+  // tapIf：坐标整数、颜色三通道 0–255、容差与超时的边界。
+  assert.throws(() => plan({ name: 'x', steps: [{ do: 'tapIf', x: 1.5, y: 2, color: [0, 0, 0] }] }), /整数/)
+  assert.throws(() => plan({ name: 'x', steps: [{ do: 'tapIf', x: 1, y: 2, color: [0, 0] }] }), /0–255/)
+  assert.throws(() => plan({ name: 'x', steps: [{ do: 'tapIf', x: 1, y: 2, color: [0, 0, 256] }] }), /0–255/)
+  assert.throws(() => plan({ name: 'x', steps: [{ do: 'tapIf', x: 1, y: 2, color: [0, 0, 0], tolerance: 200 }] }), /128/)
+  assert.throws(() => plan({ name: 'x', steps: [{ do: 'tapIf', x: 1, y: 2, color: [0, 0, 0], timeout: 400 }] }), /500–15000/)
+  assert.throws(() => plan({ name: 'x', steps: [{ do: 'tapIf', x: 1, y: 2 }] }), /0–255/)
+})

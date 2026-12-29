@@ -6,9 +6,9 @@ const studio = { active: null, snapshot: () => ({ apks: [] }), adb: {}, tool: ()
 const tools = androidTools(studio)
 const byName = Object.fromEntries(tools.map(tool => [tool.name, tool]))
 
-test('V0.5 工具：十一个工具、名字唯一、都以 android_ 开头', () => {
+test('V0.5 工具：十二个工具、名字唯一、都以 android_ 开头', () => {
   assert.deepEqual(tools.map(tool => tool.name).sort(), [
-    'android_app', 'android_case', 'android_evidence', 'android_file', 'android_input', 'android_log',
+    'android_app', 'android_case', 'android_evidence', 'android_file', 'android_game', 'android_input', 'android_log',
     'android_observe', 'android_perf', 'android_report', 'android_screen', 'android_status', 'android_ui',
   ])
   assert.equal(new Set(tools.map(tool => tool.name)).size, tools.length)
@@ -81,6 +81,8 @@ test('V0.4 工具：参数在发起操作前校验', async () => {
   await assert.rejects(() => loose.android_log.execute({ lines: 500, level: 'X' }), /level 只支持/)
   await assert.rejects(() => loose.android_app.execute({ action: 'install', name: '../x.apk' }), /文件名/)
   await assert.rejects(() => loose.android_report.execute({}), /还没有跑过用例/)
+  await assert.rejects(() => loose.android_game.execute({ action: 'nope' }), /action 只支持/)
+  await assert.rejects(() => loose.android_game.execute({ action: 'macro', name: 'fsandroid' }), /macro 需要宏名字/)
 })
 
 test('V0.6 观察工具：android_observe 参数校验，非法输入不进设备', async () => {

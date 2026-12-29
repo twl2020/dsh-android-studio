@@ -1,0 +1,23 @@
+{
+  "name": "封神幻想世界",
+  "package": "com.nomoga.fsandroid",
+  "screen": { "width": 2880, "height": 1800 },
+  "notes": "横屏 2880×1800；无障碍树只有 Game view，全部交互走图像识别。区域为基准屏归一化坐标，2026-12-29 在主城界面标定，换机型靠运行时真实分辨率换算。",
+  "regions": {
+    "map": { "x": 0.012, "y": 0.05, "width": 0.06, "height": 0.1 },
+    "bag": { "x": 0.93, "y": 0.775, "width": 0.068, "height": 0.075 },
+    "menu": { "x": 0.93, "y": 0.885, "width": 0.068, "height": 0.075 },
+    "quest": { "x": 0.795, "y": 0.185, "width": 0.085, "height": 0.05 },
+    "team": { "x": 0.895, "y": 0.185, "width": 0.085, "height": 0.05 },
+    "battle": { "x": 0.925, "y": 0.245, "width": 0.06, "height": 0.05 },
+    "friends": { "x": 0.0, "y": 0.79, "width": 0.06, "height": 0.08 },
+    "chat": { "x": 0.0, "y": 0.88, "width": 0.3, "height": 0.12 }
+  },
+  "macros": [
+    { "name": "open-bag", "steps": [{ "do": "tapRegion", "region": "bag" }] },
+    { "name": "open-menu", "steps": [{ "do": "tapRegion", "region": "menu" }] },
+    { "name": "quest-tab", "steps": [{ "do": "tapRegion", "region": "quest" }] },
+    { "name": "team-tab", "steps": [{ "do": "tapRegion", "region": "team" }] }
+  ],
+  "riskWords": ["充值", "首充", "商城", "拍卖行", "交易", "实名", "验证码", "帮派解散", "退出帮派", "抽卡", "召唤"]
+}

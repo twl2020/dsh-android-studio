@@ -328,6 +328,51 @@ export function androidTools(studio) {
       },
     },
     {
+      name: 'android_game',
+      description: '游戏配置与固定套路（games/ 目录，一个游戏一份 JSON）：list 列出全部游戏配置；config 看一个游戏的区域、宏与风险词；macro 跑某个游戏的一条固定宏（与 android_case 同一套执行管线，报告写进会话文件目录）；mode 开/关游戏模式——开着时每一次注入都会审计并计入预算（300 次 / 30 分钟，关掉再开重置）。macro 与 mode 需要「操作控制」授权。',
+      parameters: schema({
+        action: { type: 'string', description: 'list | config | macro | mode。' },
+        name: { type: 'string', description: '游戏配置文件名，带不带 .json 均可，如 fsandroid；config/macro 需要。' },
+        macro: { type: 'string', description: '宏名字，如 open-bag；macro 需要。' },
+        params: {
+          type: 'object',
+          additionalProperties: { anyOf: [{ type: 'string' }, { type: 'number' }, { type: 'boolean' }] },
+          description: '本次运行要覆盖的宏参数，键必须是被宏声明过的名字。',
+        },
+        on: { type: 'boolean', description: 'mode 时需要：是否打开游戏模式。' },
+      }, ['action']),
+      output: {
+        schema: { type: 'object', properties: {} },
+        render: (args, value) => text(value.text ?? json(value)),
+      },
+      async execute({ action, name, macro, params, on } = {}) {
+        const verb = String(action ?? '').toLowerCase()
+        if (verb === 'list') {
+          const games = await studio.gameList()
+          return { text: games.length
+            ? games.map(row => row.error
+              ? `${row.file}：${row.error}`
+              : `${row.file} — ${row.name}（${row.package}）宏：${row.macros.join('、') || '无'}；区域 ${row.regions} 个；风险词 ${row.riskWords} 个`).join('\n')
+            : 'games/ 目录里还没有游戏配置。' }
+        }
+        if (verb === 'config') {
+          const game = await studio.gameConfig(name)
+          return { text: `游戏：${game.name}（${game.package}）\n屏幕基准：${game.screen ? `${game.screen.width}×${game.screen.height}` : '未声明'}\n区域：${Object.entries(game.regions).map(([key, r]) => `${key}(${r.x}, ${r.y}, ${r.width}, ${r.height})`).join('、') || '无'}\n宏：${game.macros.map(row => row.name).join('、') || '无'}\n风险词：${game.riskWords.join('、') || '无'}\n备注：${game.notes || '无'}` }
+        }
+        if (verb === 'macro') {
+          if (!macro) throw new Error('macro 需要宏名字。')
+          const result = await studio.gameRun(name, macro, params)
+          return { report: result.report, path: result.path,
+            text: `${LABEL[result.report.conclusion] ?? '宏结束'}：${result.report.passed}/${result.report.total} 步\n${result.report.failure ?? ''}\n报告：${result.path}` }
+        }
+        if (verb === 'mode') {
+          const state = studio.gameMode(on === true)
+          return { text: `游戏模式已${state.on ? '开' : '关'}（预算 300 次 / 30 分钟，关掉再开会重置）。` }
+        }
+        throw new Error('action 只支持 list、config、macro、mode。')
+      },
+    },
+    {
       name: 'android_evidence',
       description: '把本次会话的证据打成一个 ZIP：会话目录里已有的截图、导出的日志、用例报告与视觉差异图，加一份现场日志（500 行）、state.json（性能采样、用例历史、上次报告）与 summary.md。返回文件名、文件数与大小；用户在面板「排查与证据 → 打包诊断证据」处下载，会话结束后目录会被清理。需要「操作控制」授权。',
       parameters: EMPTY,

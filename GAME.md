@@ -117,6 +117,12 @@
 | 4 | 真机整体验收（回合制游戏）、指标、README/DEVELOPMENT 更新 | 1–2 天 | 验收清单打勾；`npm test` 全绿 |
 | 5（以后） | 实时动作游戏：APK 内 MediaProjection + 颜色/模板检测 + 预录宏 + 低频模型监督 | 1–2 周 | 另立计划，不在本阶段承诺 |
 
+### 阶段 2/3 完成记录（2026-12-29）
+
+- **阶段 2（APK 0.3.0）**：`GestureService`（AccessibilityService + `dispatchGesture`，坐标钳制到屏幕）；`Gesture.kt` strokes 严格解析（1–6 指、每指 ≤16 点、≤5000ms、整数、拒未知/重复字段）；`Protocol.kt` 新增 `gesture` 帧与 `gestureAck` 回执——结构非法杀会话，上下文不满足（非 ACTIVE / 非 control / grant 不符 / 无障碍未开启）回 `ok:false` 保会话，host 可回退 adb 输入。`ProtocolTest` 28/28（新增 8 例）。签名包 `apk/DSH-Android-Assistant-0.3.0-test.apk` 已生成，待装机 + 用户开启无障碍服务。
+- **阶段 3（游戏配置与宏）**：`games/` 目录 + `lib/games.js`（配置校验、区域归一化 0..1、宏查找、`resolveStep` 坐标换算）；`games/fsandroid.json`（主城 8 个标定区域 + open-bag/close-bag/begin-battle/skip-dialog 4 条宏 + 游戏风险词）；`lib/cases.js` 新增 `tapRegion`/`waitStable`/`tapIf` 宏步骤；`lib/studio.js` 游戏模式（`gameSet` 开关、300 次 / 30 分钟预算 `gameMode()`、`game-audit.jsonl` 审计、`#executePlan` 用例与宏共用执行尾巴、`gameRun` 按真实分辨率换算区域坐标、`stepTapIf` 截图比对）；`tools.js` 新增 `android_game`（list/config/macro/mode）；`lib/risk.js` 游戏风险词；面板「游戏模式」开关与预算提示。`npm test` 166 例全绿，`client.js` 已重建。
+- **未完成**：阶段 4 真机验收——重启 dsh web（需用户同意）、装 0.3.0、开无障碍服务、真机跑宏与预算/审计；游戏画面区域坐标（games/fsandroid.json 的归一化区域）是估算值，需真机截图校准。
+
 **并行建议（子智能体）**：A 做 host 侧 observe 与单测；B 做 APK 无障碍服务 + 协议测试 + 构建；C 做游戏配置/宏格式与 cases 集成；D 做风险词、审计、Skill 文档。集成与真机验证由主代理统一收口，B 的构建依赖 Android 工具链，单独占用构建目录避免冲突。
 
 ## 5. 预计改动文件
@@ -152,7 +158,6 @@
 
 ## 8. 下一步（开始开发时）
 
-1. 阶段 0：用户给出游戏包名 → 真机截图测延迟/黑屏 → 记录。
-2. 并行启动阶段 1 与阶段 2 的 APK 侧（子智能体）。
-3. 阶段 3 配置与 Skill。
-4. 阶段 4 真机验收后更新文档与提交。
+1. ~~阶段 0~~ 完成（见上文实测记录）。
+2. ~~阶段 1/2/3~~ 代码完成：observe 工具、APK 0.3.0 手势、游戏配置与宏、游戏模式（见「阶段 2/3 完成记录」与 NEXT.md）。
+3. 阶段 4 真机验收：用户同意重启 dsh web → 装 0.3.0 + 开无障碍服务 → 真机跑 `android_game` 宏、游戏模式预算与审计 → 用真机截图校准 games/fsandroid.json 的区域坐标 → 验收清单打勾后更新 README/DEVELOPMENT。

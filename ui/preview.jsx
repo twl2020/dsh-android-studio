@@ -1019,11 +1019,26 @@ function Snapshots({ t, a, run, poll, start, quality = 'high', grade = () => {} 
               title={t('打开手机上的应用详情页，把助手的省电策略改成「无限制」，否则切到别的应用后助手会被系统冻结、会话随之中断。', 'Opens the app details page on the phone. Set the assistant to unrestricted battery use, or the system freezes it when another app comes forward and the session drops.')}
               onClick={() => run('powerSettings', { key, sid })}
             >{t('省电设置', 'Battery settings')}</button>
+            {canInput && (
+              <button
+                type="button"
+                data-on={Boolean(a.game?.on)}
+                title={t('开着的时候，每一次注入都会记录在案并计入预算：300 次操作或 30 分钟，关掉再开会重置。适合让助手替你玩一段时间。', 'While on, every injection is audited and counts against the budget: 300 actions or 30 minutes. Turn off and on again to reset.')
+                }
+                onClick={() => run('gameSet', { key, sid, on: a.game?.on ? 'false' : 'true' })}
+              >{a.game?.on ? t('游戏模式：开', 'Game mode: on') : t('游戏模式', 'Game mode')}</button>
+            )}
             <button type="button" disabled={busy || recording || a.recording} onClick={record}>
               {recording || a.recording ? recordBusyLabel(t) : t(`录制 ${RECORD_SECONDS} 秒`, `Record ${RECORD_SECONDS}s`)}
             </button>
           </div>
           <p className="dsa-record-hint">{recordHint(t)}</p>
+          {a.game?.on && (
+            <p className="dsa-record-hint" role="status">
+              {t(`游戏模式已开：已注入 ${a.game.actions} 次操作。预算 300 次 / 30 分钟，关掉再开会重置。`,
+                `Game mode on: ${a.game.actions} injections so far. Budget: 300 actions or 30 minutes; toggle off and on to reset.`)}
+            </p>
+          )}
           {recorded && (
             <p className="dsa-record-result" role="status">
               {recordSaved(t, recorded)}
