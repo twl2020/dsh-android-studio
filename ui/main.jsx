@@ -216,7 +216,7 @@ function Workbench({ t }) {
   split && (data.tabs || []).length > 1
     ? h(Guard, { t, where: '会话面板' }, h("div", { className: "dsa-split" },
       data.tabs.slice(0, 2).map(tab => h(Live, {
-        key: tab.sid, a: { key: tab.key, sid: tab.sid }, t, run, quality: 'low', compact: true,
+        key: tab.sid, a: { key: tab.key, sid: tab.sid }, t, run, quality: 'smooth', compact: true,
       }))))
     : h(Guard, { t, where: '会话面板' }, h(SessionPanel, { key: a.sid, a, apks: data.apks, row, t, run, poll, busy, confirm }))) : !ready ? h("p", null, t("请先解决上面的环境检查问题。", "Resolve the environment issues above first.")) : row ? h(Helper, { t, row, apk: data.apk, busy, run, confirm }) : h(Connect, { t, busy, run, scan, hasRows: data.devices.some((d) => d.available) }))), h("footer", null, h(Icon, { name: "shield" }), h("span", null, t("系统配对、助手绑定与本次授权相互独立。停止或解绑不会撤销 Android 的调试信任；可在开发者选项中忘记电脑。", "System pairing, assistant pairing and session approval are separate. To revoke Android debugging trust, forget the computer in Developer options.")))))), action && h(Confirmation, { t, action, close: settle, busy }));
 }

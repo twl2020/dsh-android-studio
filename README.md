@@ -542,11 +542,16 @@ npm run build     # 重新打包 client.js
 多设备会话建立后，面板可以同时看两台设备的实时画面：
 
 - 页签条（多于一台时）多一个「并排看」开关；打开后主视图换成两栏，每栏一个只带画面的 `Live`（`compact` 形态，不带控制条与提示），左侧是当前聚焦的两台里靠前的那台；
-- 两路各自独立：Host 侧的投屏状态挂在会话条目上（`entry.video`），两台设备各起一条 `screenrecord`，互不抢 `active`；画质固定走 `low` 档（长边更小、码率更低），省链路；
+- 两路各自独立：Host 侧的投屏状态挂在会话条目上（`entry.video`），两台设备各起一条 `screenrecord`，互不抢 `active`；画质固定走 `smooth` 档（长边 640、4 Mbps），省链路；
 - 点击页签仍是切聚焦（`switch`），退出并排就回到单台面板（控制条、键盘、文字输入都在那边）；
 - 窄屏（≤900px）自动叠成上下两行（`ui/studio.css` 的 `.dsa-split`）。
 
-回归：这一条是纯面板布局，Host 侧沿用已有的按会话投屏路径（每台一个 `screenrecord`，`exec-out` 原始字节），没有新增协议字段；`node --test test/*.test.js` 149 例仍全绿，`client.js` 160440 B。
+回归：这一条是纯面板布局，Host 侧沿用已有的按会话投屏路径（每台一个 `screenrecord`，`exec-out` 原始字节），没有新增协议字段；`node --test test/*.test.js` 150 例仍全绿，`client.js` 160478 B。
+
+**踩过的两个坑（2026-12-29）**：
+
+- 格子里的 `Live` 起先没传 `leave`，推流一失败就在 `fail()` 里抛 `TypeError`，「等待首帧」永远不结束。现在 `leave` 有默认空实现，失败原因先写进格子下面的小字（`setNote`），最差也能看到原因。
+- 画质档位名写错成 `low`：`VIDEO_QUALITIES` 的键是 `smooth` / `standard` / `high`，Host 直接 409，客户端只表现成 `video unavailable`。另外 `endVideo` 会原样转发 `quality`，而校验当时按「键的数量」算账，导致收摊请求每次都被判「请求格式不正确」（日志 `[dsa] rejected endVideo`）；现在校验改成按允许键集合判断。
 
 ## V1.0 多设备并发（设计）
 

@@ -813,6 +813,19 @@ test('V0.5 用例证据：截图进会话目录，报告可回取，取消不谎
     /请求格式不正确/)
 })
 
+// 并排看的两条投屏请求：video 带 quality、收摊的 endVideo 原样带着它转发，
+// 早先按「键的数量」算账，endVideo 每次都判格式错误（日志里 rejected endVideo）。
+test('V1.0 多设备：endVideo 允许带 quality，陌生字段仍然被挡', async () => {
+  const studio = previewStudio().studio
+  const ok = await studio.execute({ op: 'endVideo', view: VIEW, key: 'key-1', sid: 'sid-1',
+    stream: '11111111-1111-4111-8111-111111111111', reason: 'no-error · 3 frames', quality: 'smooth' })
+  assert.deepEqual(ok, {})
+  await assert.rejects(
+    studio.execute({ op: 'endVideo', view: VIEW, key: 'key-1', sid: 'sid-1',
+      stream: '11111111-1111-4111-8111-111111111111', bogus: 'x' }),
+    /请求格式不正确/)
+})
+
 test('V0.6 对比：两次运行的报告读回来逐步对账，参数按历史下标选', async () => {
   const { studio } = previewStudio()
   await mkdir(studio.cases, { recursive: true })

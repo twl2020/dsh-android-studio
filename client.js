@@ -2449,7 +2449,7 @@ function Workbench({ t }) {
         a: { key: tab.key, sid: tab.sid },
         t,
         run,
-        quality: "low",
+        quality: "smooth",
         compact: true
       }))
     )) : h(Guard, { t, where: "会话面板" }, h(SessionPanel, { key: a.sid, a, apks: data.apks, row, t, run, poll, busy, confirm }))
