@@ -1243,6 +1243,43 @@ test('V1.0 多设备：后台会话的画面凭证也能取回，聚焦的那台
   assert.throws(() => studio.shot(token), /画面已失效|画面凭证已失效/, '同一张凭证只能用一次')
 })
 
+// 下载链接只带设备 key：后台那台录的屏、导出的文件同样要能下载。
+test('V1.0 多设备：后台会话的录制与导出文件也能下载，别的 key 仍被挡', () => {
+  const { studio } = previewStudio()
+  const behind = {
+    key: 'key-bg', view: VIEW, seen: 0, device: { serial: 'R58M000DDDD' },
+    records: ['/tmp/sid-behi-abcd1234.mp4'], files: ['/tmp/export-one.txt'],
+    session: {
+      sid: 'sid-behind', phase: 'active', scope: 'control', grant: {},
+      lease: { signal: new AbortController().signal }, live: () => true, snapshot: () => ({}),
+    },
+  }
+  studio.sessions.set('sid-behind', behind)
+
+  assert.equal(studio.download('key-bg', 'sid-behi-abcd1234.mp4'), '/tmp/sid-behi-abcd1234.mp4')
+  assert.equal(studio.downloadFile('key-bg', 'export-one.txt'), '/tmp/export-one.txt')
+  assert.throws(() => studio.download('key-nope', 'sid-behi-abcd1234.mp4'), /已结束/)
+})
+
+// 以前 approval 是 Studio 上的单个对象：准备第二台会把第一台的确认单冲掉。
+test('V1.0 多设备：安装确认单按 key 隔离，准备第二台不会让第一台失效', async () => {
+  const studio = makeStudio()
+  const sha256 = 'b'.repeat(64), signer = 'c'.repeat(64)
+  studio.apk = { meta: { packageName: 'dev.dsh.androidassistant', version: '0.1.0', sha256, signer }, read: async () => Buffer.alloc(0) }
+  const installed = []
+  studio.adb = { ...fakeAdb(), install: async (row) => { installed.push(row.serial) } }
+  studio.rows = [
+    { key: 'key-a', id: '42', state: 'device', serial: 'SERIAL-A', helper: 'missing' },
+    { key: 'key-b', id: '43', state: 'device', serial: 'SERIAL-B', helper: 'missing' },
+  ]
+
+  const a = await studio.execute({ op: 'prepare', view: VIEW, key: 'key-a' })
+  const b = await studio.execute({ op: 'prepare', view: VIEW, key: 'key-b' })
+  assert.notEqual(a.ticket, b.ticket)
+  await studio.execute({ op: 'install', view: VIEW, key: 'key-a', ticket: a.ticket })
+  assert.deepEqual(installed, ['SERIAL-A'], '第一台的确认单仍然有效，只装到第一台')
+})
+
 test('V1.0 授权：登记在册的后台会话同样能过 authorize，陌生的不行', () => {
   const studio = makeStudio()
   const lease = new AbortController()
