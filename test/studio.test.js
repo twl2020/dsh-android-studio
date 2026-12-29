@@ -1223,6 +1223,26 @@ test('V1.0 路由：带 sid 的操作落在后台会话上，返回它自己的�
   assert.equal(studio.pick(undefined, 'key-1'), focused)
 })
 
+// 面板只认「当前聚焦」那台的截图凭证，后台那台点了刷新就报「画面已失效」。
+test('V1.0 多设备：后台会话的画面凭证也能取回，聚焦的那台不受影响', () => {
+  const { studio } = previewStudio()
+  const serial = 'R58M000CCCC'
+  const behind = {
+    key: 'key-bg', view: VIEW, seen: 0, device: { serial },
+    session: {
+      sid: 'sid-bg', phase: 'active', scope: 'control', grant: {},
+      lease: { signal: new AbortController().signal }, live: () => true, snapshot: () => ({}),
+    },
+  }
+  const token = studio.tickets.issue(serial)
+  behind.shot = { token, png: Buffer.from([1, 2, 3]), at: 0 }
+  studio.sessions.set('sid-bg', behind)
+
+  assert.notEqual(studio.active, behind, '后台会话不是聚焦的那台')
+  assert.deepEqual([...studio.shot(token)], [1, 2, 3], '凭证落在后台会话上也能取回')
+  assert.throws(() => studio.shot(token), /画面已失效|画面凭证已失效/, '同一张凭证只能用一次')
+})
+
 test('V1.0 授权：登记在册的后台会话同样能过 authorize，陌生的不行', () => {
   const studio = makeStudio()
   const lease = new AbortController()
