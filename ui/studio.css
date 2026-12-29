@@ -170,3 +170,9 @@
 .dsa-dot[data-phase="active"] { background: #35c26b; }
 .dsa-dot[data-phase="waiting"] { background: #d9a142; }
 
+
+/* 并排看：两台设备各占一栏，窄屏自动叠成上下两行。 */
+.dsa-split { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; }
+@media (max-width: 900px) { .dsa-split { grid-template-columns: 1fr; } }
+.dsa-compact { margin: 0; }
+.dsa-compact .dsa-screen { border-radius: 8px; overflow: hidden; }

@@ -476,7 +476,7 @@ function problem(t, error) {
 var SLOP = 24;
 var HOLD_MS = 600;
 var frozen = /* @__PURE__ */ new Map();
-function Live({ t, a, run, leave, quality = "high" }) {
+function Live({ t, a, run, leave, quality = "high", compact = false }) {
   const canvas = (0, import_react2.useRef)(null), popup = (0, import_react2.useRef)(null), panel = (0, import_react2.useRef)(null);
   const [stats, setStats] = (0, import_react2.useState)("");
   const [note, setNote] = (0, import_react2.useState)("");
@@ -699,9 +699,7 @@ function Live({ t, a, run, leave, quality = "high" }) {
     setOpen(true);
     setNote("");
   }
-  return /* @__PURE__ */ import_react2.default.createElement("div", { className: "dsa-block dsa-preview", ref: panel }, /* @__PURE__ */ import_react2.default.createElement("div", { className: "dsa-row" }, /* @__PURE__ */ import_react2.default.createElement("strong", null, label), /* @__PURE__ */ import_react2.default.createElement("button", { className: "dsa-danger", onClick: () => run("stop", { key, sid }) }, t("立即停止", "Stop now"))), /* @__PURE__ */ import_react2.default.createElement("div", { className: "dsa-actions" }, taken && /* @__PURE__ */ import_react2.default.createElement("button", { onClick: () => transfer(false) }, t("收回操作权", "Take back control")), /* @__PURE__ */ import_react2.default.createElement("button", { onClick: () => leave(false) }, t("切回截图模式", "Back to snapshots")), /* @__PURE__ */ import_react2.default.createElement("button", { onClick: () => {
-    if (savePng(canvas.current)) setNote(t("已保存到浏览器下载目录。", "Saved to your downloads."));
-  } }, t("保存当前画面", "Save frame")), /* @__PURE__ */ import_react2.default.createElement("button", { onClick: detach }, open ? t("关闭独立窗口", "Close window") : t("独立窗口", "Open window")), document.fullscreenEnabled && /* @__PURE__ */ import_react2.default.createElement("button", { onClick: () => (document.fullscreenElement === panel.current ? document.exitFullscreen() : panel.current.requestFullscreen()).catch(() => setNote(t("无法切换全屏", "Fullscreen unavailable"))) }, t("切换全屏", "Toggle fullscreen"))), /* @__PURE__ */ import_react2.default.createElement("small", null, stats || t("正在等待首帧…", "Waiting for video…"), " ", note), /* @__PURE__ */ import_react2.default.createElement("p", { className: "dsa-record-hint" }, liveRecordHint(t)), /* @__PURE__ */ import_react2.default.createElement("div", { className: "dsa-screen", style: { height: "60vh", position: "relative" } }, poster && !ready && /* @__PURE__ */ import_react2.default.createElement("img", { className: "dsa-poster", src: poster, alt: "", "aria-hidden": "true" }), /* @__PURE__ */ import_react2.default.createElement(
+  const stage = /* @__PURE__ */ import_react2.default.createElement(import_react2.default.Fragment, null, /* @__PURE__ */ import_react2.default.createElement("div", { className: "dsa-screen", style: { height: compact ? "32vh" : "60vh", position: "relative" } }, poster && !ready && /* @__PURE__ */ import_react2.default.createElement("img", { className: "dsa-poster", src: poster, alt: "", "aria-hidden": "true" }), /* @__PURE__ */ import_react2.default.createElement(
     "canvas",
     {
       ref: canvas,
@@ -713,7 +711,11 @@ function Live({ t, a, run, leave, quality = "high" }) {
       onContextMenu: (e) => control && e.preventDefault(),
       style: { display: "block", width: "100%", height: "100%", objectFit: "contain", touchAction: control && !taken ? "none" : "auto", cursor: control && !taken ? "crosshair" : "default" }
     }
-  )), control && /* @__PURE__ */ import_react2.default.createElement("div", { className: "dsa-actions" }, [["BACK", "返回", "Back"], ["HOME", "主页", "Home"], ["RECENTS", "最近", "Recent"], ["ENTER", "回车", "Enter"]].map(([name, zh, en]) => /* @__PURE__ */ import_react2.default.createElement("button", { key: name, disabled: input.busy, onClick: () => run("key", { key, sid, name }).catch(() => {
+  )), /* @__PURE__ */ import_react2.default.createElement("small", null, stats || t("正在等待首帧…", "Waiting for video…"), " ", note));
+  if (compact) return /* @__PURE__ */ import_react2.default.createElement("div", { className: "dsa-block dsa-preview dsa-compact" }, stage);
+  return /* @__PURE__ */ import_react2.default.createElement("div", { className: "dsa-block dsa-preview", ref: panel }, /* @__PURE__ */ import_react2.default.createElement("div", { className: "dsa-row" }, /* @__PURE__ */ import_react2.default.createElement("strong", null, label), /* @__PURE__ */ import_react2.default.createElement("button", { className: "dsa-danger", onClick: () => run("stop", { key, sid }) }, t("立即停止", "Stop now"))), /* @__PURE__ */ import_react2.default.createElement("div", { className: "dsa-actions" }, taken && /* @__PURE__ */ import_react2.default.createElement("button", { onClick: () => transfer(false) }, t("收回操作权", "Take back control")), /* @__PURE__ */ import_react2.default.createElement("button", { onClick: () => leave(false) }, t("切回截图模式", "Back to snapshots")), /* @__PURE__ */ import_react2.default.createElement("button", { onClick: () => {
+    if (savePng(canvas.current)) setNote(t("已保存到浏览器下载目录。", "Saved to your downloads."));
+  } }, t("保存当前画面", "Save frame")), /* @__PURE__ */ import_react2.default.createElement("button", { onClick: detach }, open ? t("关闭独立窗口", "Close window") : t("独立窗口", "Open window")), document.fullscreenEnabled && /* @__PURE__ */ import_react2.default.createElement("button", { onClick: () => (document.fullscreenElement === panel.current ? document.exitFullscreen() : panel.current.requestFullscreen()).catch(() => setNote(t("无法切换全屏", "Fullscreen unavailable"))) }, t("切换全屏", "Toggle fullscreen"))), /* @__PURE__ */ import_react2.default.createElement("small", null, stats || t("正在等待首帧…", "Waiting for video…"), " ", note), /* @__PURE__ */ import_react2.default.createElement("p", { className: "dsa-record-hint" }, liveRecordHint(t)), stage, control && /* @__PURE__ */ import_react2.default.createElement("div", { className: "dsa-actions" }, [["BACK", "返回", "Back"], ["HOME", "主页", "Home"], ["RECENTS", "最近", "Recent"], ["ENTER", "回车", "Enter"]].map(([name, zh, en]) => /* @__PURE__ */ import_react2.default.createElement("button", { key: name, disabled: input.busy, onClick: () => run("key", { key, sid, name }).catch(() => {
   }) }, t(zh, en))), /* @__PURE__ */ import_react2.default.createElement("form", { className: "dsa-fields", onSubmit: (e) => {
     e.preventDefault();
     const value = text.trim();
@@ -2195,6 +2197,12 @@ var studio_default = `.dsa {
 .dsa-dot[data-phase="active"] { background: #35c26b; }
 .dsa-dot[data-phase="waiting"] { background: #d9a142; }
 
+
+/* 并排看：两台设备各占一栏，窄屏自动叠成上下两行。 */
+.dsa-split { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; }
+@media (max-width: 900px) { .dsa-split { grid-template-columns: 1fr; } }
+.dsa-compact { margin: 0; }
+.dsa-compact .dsa-screen { border-radius: 8px; overflow: hidden; }
 `;
 
 // ui/main.jsx
@@ -2312,6 +2320,7 @@ function Workbench({ t }) {
   const [dismissed, dismiss] = (0, import_react5.useState)(0);
   const [warnDismissed, dismissWarn] = (0, import_react5.useState)(false);
   const [adding, setAdding] = (0, import_react5.useState)(false);
+  const [split, setSplit] = (0, import_react5.useState)(false);
   const a = data?.active;
   const addingSid = a?.sid;
   (0, import_react5.useEffect)(() => {
@@ -2404,6 +2413,17 @@ function Workbench({ t }) {
         h("small", null, scopeName(t, tab.scope))
       ))
     ),
+    (data.tabs || []).length > 1 && h(
+      "button",
+      {
+        type: "button",
+        className: "dsa-tab",
+        "data-on": split,
+        title: t("两台设备各占一栏，只看画面", "Side-by-side preview"),
+        onClick: () => setSplit((was) => !was)
+      },
+      split ? t("收起并排", "Single view") : t("并排看", "Side by side")
+    ),
     (data.tabs || []).length >= 1 && h(
       "div",
       { className: "dsa-tabs dsa-tabs-add" },
@@ -2419,7 +2439,18 @@ function Workbench({ t }) {
       )
     ),
     adding && (row && row.key !== a.key ? h(Guard, { t, where: "添加设备" }, h(Helper, { key: row.key, t, row, apk: data.apk, busy, run, confirm })) : h(Guard, { t, where: "添加设备" }, h(Connect, { t, busy, run, scan, hasRows: data.devices.some((d) => d.available) }))),
-    h(Guard, { t, where: "会话面板" }, h(SessionPanel, { key: a.sid, a, apks: data.apks, row, t, run, poll, busy, confirm }))
+    split && (data.tabs || []).length > 1 ? h(Guard, { t, where: "会话面板" }, h(
+      "div",
+      { className: "dsa-split" },
+      data.tabs.slice(0, 2).map((tab) => h(Live, {
+        key: tab.sid,
+        a: { key: tab.key, sid: tab.sid },
+        t,
+        run,
+        quality: "low",
+        compact: true
+      }))
+    )) : h(Guard, { t, where: "会话面板" }, h(SessionPanel, { key: a.sid, a, apks: data.apks, row, t, run, poll, busy, confirm }))
   ) : !ready ? h("p", null, t("请先解决上面的环境检查问题。", "Resolve the environment issues above first.")) : row ? h(Helper, { t, row, apk: data.apk, busy, run, confirm }) : h(Connect, { t, busy, run, scan, hasRows: data.devices.some((d) => d.available) }))), h("footer", null, h(Icon, { name: "shield" }), h("span", null, t("系统配对、助手绑定与本次授权相互独立。停止或解绑不会撤销 Android 的调试信任；可在开发者选项中忘记电脑。", "System pairing, assistant pairing and session approval are separate. To revoke Android debugging trust, forget the computer in Developer options.")))))), action && h(Confirmation, { t, action, close: settle, busy }));
 }
 var PANEL_VERSION = "V1.0-rc1";

@@ -12,7 +12,7 @@ const HOLD_MS = 600
 // 切回去的瞬间先铺这一帧，不至于整块黑屏让人以为设备掉了。
 const frozen = new Map()
 
-export function Live({ t, a, run, leave, quality = 'high' }) {
+export function Live({ t, a, run, leave, quality = 'high', compact = false }) {
   const canvas = useRef(null), popup = useRef(null), panel = useRef(null)
   const [stats, setStats] = useState('')
   const [note, setNote] = useState('')
@@ -211,6 +211,17 @@ export function Live({ t, a, run, leave, quality = 'high' }) {
     child.mirror(canvas.current)
     setOpen(true); setNote('')
   }
+  const stage = <>
+    <div className="dsa-screen" style={{ height: compact ? '32vh' : '60vh', position: 'relative' }}>
+      {poster && !ready && <img className="dsa-poster" src={poster} alt="" aria-hidden="true" />}
+      <canvas ref={canvas}
+      onPointerDown={e => down(e, false)} onPointerUp={e => up(e, false)} onPointerCancel={cancel} onLostPointerCapture={cancel}
+      onWheel={e => roll(e, false)} onContextMenu={e => control && e.preventDefault()}
+      style={{ display: 'block', width: '100%', height: '100%', objectFit: 'contain', touchAction: control && !taken ? 'none' : 'auto', cursor: control && !taken ? 'crosshair' : 'default' }} /></div>
+    <small>{stats || t('正在等待首帧…', 'Waiting for video…')} {note}</small>
+  </>
+  // 并排看只给画面，不重复渲染控制条：两台设备各占一栏，点页签切主视图。
+  if (compact) return <div className="dsa-block dsa-preview dsa-compact">{stage}</div>
   return <div className="dsa-block dsa-preview" ref={panel}>
     <div className="dsa-row"><strong>{label}</strong>
       <button className="dsa-danger" onClick={() => run('stop', { key, sid })}>{t('立即停止', 'Stop now')}</button>
@@ -225,12 +236,7 @@ export function Live({ t, a, run, leave, quality = 'high' }) {
     <small>{stats || t('正在等待首帧…', 'Waiting for video…')} {note}</small>
     {/* 录制与投屏互斥：这里只提示，不提供录制入口（服务端会拒绝）。 */}
     <p className="dsa-record-hint">{liveRecordHint(t)}</p>
-    <div className="dsa-screen" style={{ height: '60vh', position: 'relative' }}>
-      {poster && !ready && <img className="dsa-poster" src={poster} alt="" aria-hidden="true" />}
-      <canvas ref={canvas}
-      onPointerDown={e => down(e, false)} onPointerUp={e => up(e, false)} onPointerCancel={cancel} onLostPointerCapture={cancel}
-      onWheel={e => roll(e, false)} onContextMenu={e => control && e.preventDefault()}
-      style={{ display: 'block', width: '100%', height: '100%', objectFit: 'contain', touchAction: control && !taken ? 'none' : 'auto', cursor: control && !taken ? 'crosshair' : 'default' }} /></div>
+    {stage}
     {control && (
       <div className="dsa-actions">
         {[['BACK', '返回', 'Back'], ['HOME', '主页', 'Home'], ['RECENTS', '最近', 'Recent'], ['ENTER', '回车', 'Enter']].map(([name, zh, en]) => (

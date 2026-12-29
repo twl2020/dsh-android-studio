@@ -5,6 +5,7 @@ import React, { Fragment, useCallback, useEffect, useMemo, useRef, useState, use
 import { Icon } from './icons.jsx'
 import { Preview } from './preview.jsx'
 import { SCOPE_OPTIONS, outcome, phaseLabel, problem, scopeName, scopeNote } from './messages.js'
+import { Live } from './live.jsx'
 import { useStudio } from './use-studio.js'
 import css from './studio.css'
 
@@ -129,7 +130,8 @@ function Workbench({ t }) {
   const [action, confirm] = useState(null);
   const [dismissed, dismiss] = useState(0);
   const [warnDismissed, dismissWarn] = useState(false);
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState(false)
+  const [split, setSplit] = useState(false);
   const a = data?.active;
   // 连上新手机会换 sid：自动收起添加表单，别让面板一直敞着。
   const addingSid = a?.sid;
@@ -200,6 +202,10 @@ function Workbench({ t }) {
       onClick: () => { if (!tab.focused) run("switch", { key: tab.key, sid: tab.sid }); } },
     h("span", { className: "dsa-dot", "data-phase": tab.phase }), tab.serial8 || String(tab.serial || "").slice(-8),
     h("small", null, scopeName(t, tab.scope))))),
+  (data.tabs || []).length > 1 && h("button", { type: "button", className: "dsa-tab", "data-on": split,
+    title: t("两台设备各占一栏，只看画面", "Side-by-side preview"),
+    onClick: () => setSplit((was) => !was) },
+  split ? t("收起并排", "Single view") : t("并排看", "Side by side")),
   (data.tabs || []).length >= 1 && h("div", { className: "dsa-tabs dsa-tabs-add" },
     h("button", { type: "button", className: "dsa-tab", "data-on": adding,
       onClick: () => setAdding((was) => !was) },
@@ -207,7 +213,12 @@ function Workbench({ t }) {
   adding && (row && row.key !== a.key
     ? h(Guard, { t, where: '添加设备' }, h(Helper, { key: row.key, t, row, apk: data.apk, busy, run, confirm }))
     : h(Guard, { t, where: '添加设备' }, h(Connect, { t, busy, run, scan, hasRows: data.devices.some((d) => d.available) }))),
-  h(Guard, { t, where: '会话面板' }, h(SessionPanel, { key: a.sid, a, apks: data.apks, row, t, run, poll, busy, confirm }))) : !ready ? h("p", null, t("请先解决上面的环境检查问题。", "Resolve the environment issues above first.")) : row ? h(Helper, { t, row, apk: data.apk, busy, run, confirm }) : h(Connect, { t, busy, run, scan, hasRows: data.devices.some((d) => d.available) }))), h("footer", null, h(Icon, { name: "shield" }), h("span", null, t("系统配对、助手绑定与本次授权相互独立。停止或解绑不会撤销 Android 的调试信任；可在开发者选项中忘记电脑。", "System pairing, assistant pairing and session approval are separate. To revoke Android debugging trust, forget the computer in Developer options.")))))), action && h(Confirmation, { t, action, close: settle, busy }));
+  split && (data.tabs || []).length > 1
+    ? h(Guard, { t, where: '会话面板' }, h("div", { className: "dsa-split" },
+      data.tabs.slice(0, 2).map(tab => h(Live, {
+        key: tab.sid, a: { key: tab.key, sid: tab.sid }, t, run, quality: 'low', compact: true,
+      }))))
+    : h(Guard, { t, where: '会话面板' }, h(SessionPanel, { key: a.sid, a, apks: data.apks, row, t, run, poll, busy, confirm }))) : !ready ? h("p", null, t("请先解决上面的环境检查问题。", "Resolve the environment issues above first.")) : row ? h(Helper, { t, row, apk: data.apk, busy, run, confirm }) : h(Connect, { t, busy, run, scan, hasRows: data.devices.some((d) => d.available) }))), h("footer", null, h(Icon, { name: "shield" }), h("span", null, t("系统配对、助手绑定与本次授权相互独立。停止或解绑不会撤销 Android 的调试信任；可在开发者选项中忘记电脑。", "System pairing, assistant pairing and session approval are separate. To revoke Android debugging trust, forget the computer in Developer options.")))))), action && h(Confirmation, { t, action, close: settle, busy }));
 }
 var PANEL_VERSION = "V1.0-rc1";
 var inject = ["slots", "locale"];
