@@ -19,7 +19,8 @@ internal class Channel(
     private val save: (String?) -> Unit,
     private val publish: (Endpoint?) -> Unit,
     private val update: (ViewState) -> Unit,
-    private val complete: (String) -> Unit
+    private val complete: (String) -> Unit,
+    private val gesture: (List<GestureStroke>, (Boolean, String?) -> Unit) -> Unit
 ) {
     private sealed interface Event {
         data class Ready(val endpoint: Endpoint) : Event
@@ -120,7 +121,7 @@ internal class Channel(
                 is Event.Hello -> {
                     if (event.at >= deadline) return "握手超时，请重新连接。"
                     protocol = Protocol(localPin, event.pin, Build.MODEL.take(128), pin, save,
-                        { check(outgoing.offer(it)) }, update, event.at, Build.VERSION.RELEASE)
+                        { check(outgoing.offer(it)) }, update, event.at, Build.VERSION.RELEASE, gesture)
                     update(protocol.state)
                 }
                 is Event.Line -> requireNotNull(protocol).receive(event.frame, elapsedRealtime())

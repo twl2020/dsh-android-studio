@@ -1,6 +1,8 @@
-# DSH 真机助手 · Android 端 0.2.0
+# DSH 真机助手 · Android 端 0.3.0
 
 独立 Android 应用，包名 `dev.dsh.androidassistant`。协议保持 v1。`request.scope` 三选一：`selfcheck` 仅链路自检，回执只含 Android 版本与授权结果；`preview` 仅全屏画面预览，含前台持续标识，无输入；`control` 全屏预览＋电脑端由人工逐次触发的点击、滑动、按键与文字输入。`granted.scope` 原样回传申请中的范围；`preview` 与 `control` 不响应 `check` 帧。画面截取与输入注入由电脑端经已建立的系统调试（ADB）通道执行，助手负责逐次核准、15 分钟时限、前台标识与随时停止。未实现 AI 自动操作、应用管理或日志采集。
+
+0.3.0 起 `control` 范围支持 `gesture` 帧直接注入手势：电脑端一次发送至多 6 指、每指至多 16 个设备像素坐标点、时长至多 5000ms（单点即点击），手机经系统无障碍服务的 `dispatchGesture` 注入并回 `gestureAck`（含 `ref`、`ok`、失败 `reason`）。用户须在系统设置中开启「DSH 真机助手」无障碍服务；未开启、会话非 control 范围或已暂停时，手机回 `gestureAck` 失败而不结束会话，电脑端可回退 ADB 输入通道。
 
 ## 构建
 
@@ -31,5 +33,6 @@ $repo = (Resolve-Path 'dsh-android-studio/android/.gradle/offline').Path
 4. 依次检验暂停、手机停止、通知停止、电脑停止、撤销通知权限、从最近任务移除助手、断网和两端解绑。暂停不允许恢复；停止应消除通知、关闭通道、不自动重启。失去心跳 6 秒后会话失效。不可把应用解绑视为撤销系统调试信任。
 5. 试用错误证书、过时绑定、第二台电脑及两台手机隔离场景。检查错误提示、拒绝后无自检、重连不重放旧请求。专用前台服务 `specialUse` 只用于用户明确发起的可撤销会话；上架前需根据发行渠道要求复核用途声明。
 6. 用 `preview` 与 `control` 各申请一次：确认 `granted.scope` 与申请一致、`check` 帧被手机拒绝并结束会话、预览期间前台标识持续可见、`control` 下输入仅在电脑端人工触发时发生。
+7. 在系统设置 → 无障碍中开启「DSH 真机助手」后，于 control 授权下分别注入单指点击与多指滑动，确认画面响应；关闭该服务后重试，确认手机回 `gestureAck` 失败、会话不中断、电脑端回退 ADB 输入。
 
 JVM 测试针对消息与授权状态机，不替代 AndroidKeyStore、Android TLS 实现、系统权限、通知、ADB 转发及界面实测。

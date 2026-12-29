@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_description">允许 DSH 真机助手通过系统接口向屏幕注入多指手势（点击、滑动、多指同按）。仅在你于系统设置中开启本服务后生效；未开启时手势请求会被拒绝，其余会话功能不受影响。</string>
+</resources>

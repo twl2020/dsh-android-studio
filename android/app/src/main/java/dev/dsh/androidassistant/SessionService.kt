@@ -149,7 +149,8 @@ class SessionService : Service() {
                             }
                         }
                     } },
-                    complete = { note -> main.post { if (active === this) finish(note) } }
+                    complete = { note -> main.post { if (active === this) finish(note) } },
+                    gesture = { strokes, done -> GestureService.inject(strokes, done) }
                 )
                 main.post(watchNotification)
             } catch (_: Exception) {

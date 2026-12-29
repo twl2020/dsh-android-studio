@@ -1,9 +1,9 @@
 {
-  "file": "DSH-Android-Assistant-0.2.4-test.apk",
+  "file": "DSH-Android-Assistant-0.3.0-test.apk",
   "packageName": "dev.dsh.androidassistant",
-  "version": "0.2.4",
-  "versionCode": 6,
-  "size": 16848714,
-  "sha256": "253cca89f62cc807c099a85d96cfbc86e4a9172945291fd2921a09cacad17f29",
+  "version": "0.3.0",
+  "versionCode": 7,
+  "size": 16865154,
+  "sha256": "c7e343427d625546faedca11a06b9b34d1d012abe5b3b08935528c398bc2970d",
   "signer": "61e364e7ebcc57bfb0a15ce0bda57aed7aee39eb42c1caad997001a55adf40d8"
 }

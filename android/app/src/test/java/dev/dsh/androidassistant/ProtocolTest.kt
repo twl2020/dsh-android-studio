@@ -205,4 +205,145 @@ class ProtocolTest {
         hello()
         assertTrue(replies.isEmpty())
     }
+
+    // ---- gesture frames (APK 0.3.0) ----
+
+    private val tap = """[{"points":[{"x":100,"y":200}]}]"""
+
+    private fun gestureFrame(n: Int, grant: String, strokes: String) =
+        frame(n, "gesture", """"grant":"$grant","strokes":"${strokes.replace("\"", "\\\"")}"""")
+
+    /** A bound session with a grant; captures dispatched strokes and the ack callback. */
+    private inner class GestureCase(val scope: String = "control") {
+        val replies = mutableListOf<JsonObject>()
+        val dispatched = mutableListOf<List<GestureStroke>>()
+        var done: ((Boolean, String?) -> Unit)? = null
+        val engine = Protocol(phone, host, "test", { host }, {}, {
+            replies += JsonParser.parseString(it).asJsonObject
+        }, {}, 0, "15", gesture = { strokes, callback -> dispatched += strokes; done = callback })
+        val grant: String
+        init {
+            engine.receive(frame(1, "hello", """"host":"PC","known":true"""), 10)
+            engine.receive(frame(2, "request", request.replace("selfcheck", scope)), 15)
+            engine.choose(Choice.ALLOW, engine.state.revision, 20)
+            grant = replies.last()["grant"].asString
+        }
+    }
+
+    @Test fun gestureRunsUnderControlAndAcksTheResult() {
+        val probe = GestureCase()
+        probe.engine.receive(gestureFrame(3, probe.grant, tap), 30)
+        assertEquals(1, probe.dispatched.size)
+        assertEquals(listOf(GestureStroke(listOf(GesturePoint(100, 200)), null)), probe.dispatched[0])
+        probe.done!!(true, null)
+        val ack = probe.replies.last()
+        assertEquals("gestureAck", ack["type"].asString)
+        assertTrue(ack["ok"].asBoolean)
+        assertEquals(3, ack["ref"].asInt)
+        assertFalse(ack.has("reason"))
+    }
+
+    @Test fun gestureCarriesMultipleFingersWithDurations() {
+        val probe = GestureCase()
+        val strokes = """[{"points":[{"x":10,"y":20},{"x":30,"y":40}],"durationMs":500},{"points":[{"x":100,"y":200}]}]"""
+        probe.engine.receive(gestureFrame(3, probe.grant, strokes), 30)
+        assertEquals(listOf(
+            GestureStroke(listOf(GesturePoint(10, 20), GesturePoint(30, 40)), 500L),
+            GestureStroke(listOf(GesturePoint(100, 200)), null)), probe.dispatched[0])
+        probe.done!!(true, null)
+        assertTrue(probe.replies.last()["ok"].asBoolean)
+    }
+
+    @Test fun gestureAckCarriesTheFailureReason() {
+        val probe = GestureCase()
+        probe.engine.receive(gestureFrame(3, probe.grant, tap), 30)
+        probe.done!!(false, "手势注入失败。")
+        val ack = probe.replies.last()
+        assertEquals("gestureAck", ack["type"].asString)
+        assertFalse(ack["ok"].asBoolean)
+        assertEquals("手势注入失败。", ack["reason"].asString)
+        assertEquals(3, ack["ref"].asInt)
+    }
+
+    @Test fun gesturesOutsideControlScopeAreRefusedWithoutEndingTheSession() {
+        for (scope in listOf("selfcheck", "preview")) {
+            val probe = GestureCase(scope)
+            probe.engine.receive(gestureFrame(3, probe.grant, tap), 30)
+            assertTrue(probe.dispatched.isEmpty())
+            assertEquals("gestureAck", probe.replies.last()["type"].asString)
+            assertFalse(probe.replies.last()["ok"].asBoolean)
+            assertEquals(Phase.ACTIVE, probe.engine.state.phase)
+            // 被拒的手势不影响后续帧：会话仍可处理，心跳照常。
+            probe.engine.tick(3_000)
+            assertEquals("ping", probe.replies.last()["type"].asString)
+        }
+    }
+
+    @Test fun gestureWhilePausedIsRefused() {
+        val probe = GestureCase()
+        probe.engine.choose(Choice.PAUSE, probe.engine.state.revision, 30)
+        probe.engine.receive(gestureFrame(3, probe.grant, tap), 30)
+        assertTrue(probe.dispatched.isEmpty())
+        assertFalse(probe.replies.last()["ok"].asBoolean)
+        assertEquals(Phase.PAUSED, probe.engine.state.phase)
+    }
+
+    @Test fun gestureWithAForeignGrantIsRefused() {
+        val probe = GestureCase()
+        probe.engine.receive(gestureFrame(3, "f".repeat(36), tap), 30)
+        assertTrue(probe.dispatched.isEmpty())
+        assertFalse(probe.replies.last()["ok"].asBoolean)
+        assertEquals(Phase.ACTIVE, probe.engine.state.phase)
+    }
+
+    @Test fun gestureBeforeAuthorizationIsRefused() {
+        val replies = mutableListOf<JsonObject>()
+        var dispatched = 0
+        val engine = Protocol(phone, host, "test", { host }, {}, {
+            replies += JsonParser.parseString(it).asJsonObject
+        }, {}, 0, "15", gesture = { _, _ -> dispatched++ })
+        engine.receive(frame(1, "hello", """"host":"PC","known":true"""), 1)
+        engine.receive(gestureFrame(2, "", tap), 2)
+        assertEquals(0, dispatched)
+        assertEquals("gestureAck", replies.last()["type"].asString)
+        assertFalse(replies.last()["ok"].asBoolean)
+        assertEquals(Phase.BOUND, engine.state.phase)
+    }
+
+    @Test fun gestureRejectsMalformedStrokeLists() {
+        val sevenFingers = (1..7).joinToString(",") { """{"points":[{"x":$it,"y":0}]}""" }
+        val seventeenPoints = (1..17).joinToString(",") { """{"x":$it,"y":0}""" }
+        val bad = listOf(
+            "[]",                                            // 没有手指
+            """[{"points":[]}]""",                          // 没有点
+            """[{"points":[{"x":1,"y":2}],"extra":1}]""",  // stroke 未知字段
+            """[{"points":[{"x":1,"y":2,"z":3}]}]""",      // point 未知字段
+            """[{"points":[{"x":1}]}]""",                  // 缺点
+            """[{"points":[{"y":1}]}]""",                  // 缺点
+            """[{"durationMs":10}]""",                     // 无 points
+            """[{"points":[{"x":-1,"y":0}]}]""",           // 负坐标
+            """[{"points":[{"x":1.5,"y":0}]}]""",          // 浮点坐标
+            """[{"points":[{"x":65536,"y":0}]}]""",        // 坐标超界
+            """[{"points":[{"x":0,"y":0}],"durationMs":5001}]""",
+            """[{"points":[{"x":0,"y":0}],"durationMs":-1}]""",
+            """[{"points":[{"x":0,"y":0}],"durationMs":1.5}]""",
+            """[{"points":[{"x":0,"y":0}],"durationMs":"300"}]""",
+            """[{"points":[{"x":0,"y":0}],"points":[{"x":1,"y":1}]}]""",  // 重复字段
+            "[$sevenFingers]",                             // 7 指
+            """[{"points":[$seventeenPoints]}]""",        // 17 点
+            "{}",                                          // 不是数组
+            """[{"points":[{"x":0,"y":0}]}] trailing"""    // 数组后有残留
+        )
+        for (spec in bad) {
+            val probe = GestureCase()
+            assertThrows(Exception::class.java) { probe.engine.receive(gestureFrame(3, probe.grant, spec), 30) }
+            assertEquals(Phase.ACTIVE, probe.engine.state.phase)
+        }
+    }
+
+    @Test fun gestureRejectsUnknownTopLevelFields() {
+        val probe = GestureCase()
+        val line = frame(3, "gesture", """"grant":"${probe.grant}","strokes":"${tap.replace("\"", "\\\"")}","extra":1""")
+        assertThrows(Exception::class.java) { probe.engine.receive(line, 30) }
+    }
 }

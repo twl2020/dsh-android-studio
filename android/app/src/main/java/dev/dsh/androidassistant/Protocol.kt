@@ -8,6 +8,7 @@ import java.io.InputStream
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 
 internal const val LIMIT = 4096
 internal const val HEARTBEAT = 2_000L
@@ -99,10 +100,23 @@ internal class Protocol(
     private val output: (String) -> Unit,
     private val changed: (ViewState) -> Unit,
     since: Long,
-    private val androidVersion: String
+    private val androidVersion: String,
+    /**
+     * Injects one validated stroke list and reports back through [done], called
+     * exactly once — possibly on another thread (the accessibility service
+     * posts its result to the main looper). Result delivery is a dedicated
+     * `gestureAck` frame: `{v, type, sid, seq, ref, ok, reason?}`, where `ref`
+     * echoes the gesture frame's `seq` and `reason` is Chinese text shown on
+     * the desktop. Refusals (wrong scope, paused session, service off) also
+     * answer with `gestureAck`, so the host can fall back to adb input without
+     * killing the session; only malformed strokes end it, like any invalid
+     * frame.
+     */
+    private val gesture: (List<GestureStroke>, (Boolean, String?) -> Unit) -> Unit =
+        { _, done -> done(false, "手势通道未接入。") }
 ) {
-    private var sid = ""
-    private var sent = 0L
+    @Volatile private var sid = ""
+    private val sent = AtomicLong()
     private var received = 0L
     private var grant: String? = null
     private var lastPing = since
@@ -116,10 +130,11 @@ internal class Protocol(
         data.addProperty("v", 1)
         data.addProperty("type", type)
         data.addProperty("sid", sid)
-        data.addProperty("seq", ++sent)
+        data.addProperty("seq", sent.incrementAndGet())
         for ((key, value) in fields) when (value) {
             is String -> data.addProperty(key, value)
             is Long -> data.addProperty(key, value)
+            is Boolean -> data.addProperty(key, value)
             else -> error("Invalid outbound value")
         }
         output(data.toString())
@@ -245,8 +260,26 @@ internal class Protocol(
                 require(state.phase == Phase.ACTIVE && state.scope == "selfcheck" && data["grant"] == token)
                 send("checked", "grant" to token, "ref" to received, "android" to androidVersion)
             }
+            "gesture" -> {
+                fields("grant", "strokes")
+                val strokes = parseGestureStrokes(data["strokes"] as String)
+                val ref = received
+                when {
+                    state.phase != Phase.ACTIVE -> refuseGesture(ref, "会话当前不接受手势注入。")
+                    state.scope != "control" -> refuseGesture(ref, "本次授权不含控制范围，手势被拒绝。")
+                    data["grant"] != grant -> refuseGesture(ref, "授权码与本次会话不符。")
+                    else -> gesture(strokes) { ok, reason ->
+                        if (reason == null) send("gestureAck", "ref" to ref, "ok" to ok)
+                        else send("gestureAck", "ref" to ref, "ok" to ok, "reason" to reason)
+                    }
+                }
+            }
             else -> error("Unknown frame")
         }
     }
 
+    /** Acknowledges a `gesture` frame without dispatching it; the session survives. */
+    private fun refuseGesture(ref: Long, reason: String) {
+        send("gestureAck", "ref" to ref, "ok" to false, "reason" to reason)
+    }
 }
