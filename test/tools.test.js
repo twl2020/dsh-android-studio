@@ -9,7 +9,7 @@ const byName = Object.fromEntries(tools.map(tool => [tool.name, tool]))
 test('V0.5 工具：十一个工具、名字唯一、都以 android_ 开头', () => {
   assert.deepEqual(tools.map(tool => tool.name).sort(), [
     'android_app', 'android_case', 'android_evidence', 'android_file', 'android_input', 'android_log',
-    'android_perf', 'android_report', 'android_screen', 'android_status', 'android_ui',
+    'android_observe', 'android_perf', 'android_report', 'android_screen', 'android_status', 'android_ui',
   ])
   assert.equal(new Set(tools.map(tool => tool.name)).size, tools.length)
   for (const tool of tools) assert.match(tool.name, /^android_[a-z]+$/)
@@ -81,6 +81,25 @@ test('V0.4 工具：参数在发起操作前校验', async () => {
   await assert.rejects(() => loose.android_log.execute({ lines: 500, level: 'X' }), /level 只支持/)
   await assert.rejects(() => loose.android_app.execute({ action: 'install', name: '../x.apk' }), /文件名/)
   await assert.rejects(() => loose.android_report.execute({}), /还没有跑过用例/)
+})
+
+test('V0.6 观察工具：android_observe 参数校验，非法输入不进设备', async () => {
+  const seen = []
+  const fake = Object.fromEntries(androidTools({
+    active: null, snapshot: () => ({}), adb: {},
+    tool: () => ({ device: { serial: 's' } }),
+    toolObserve: async (region, maxSide) => { seen.push([region, maxSide]); return { path: 'observe.png', width: 1, height: 1, source: { width: 2, height: 2 } } },
+  }).map(tool => [tool.name, tool]))
+  await assert.rejects(() => fake.android_observe.execute({ region: { x: 0, y: 0, width: 0, height: 0.5 } }), /region/)
+  await assert.rejects(() => fake.android_observe.execute({ region: { x: 0, y: 0, width: 0.5 } }), /缺少 height/)
+  await assert.rejects(() => fake.android_observe.execute({ region: { x: 0, y: 0, width: 0.5, height: 0.5 }, maxSide: 80 }), /maxSide/)
+  await assert.rejects(() => fake.android_observe.execute({ region: { x: 0.8, y: 0, width: 0.5, height: 0.5 } }), /超出/)
+  const out = await fake.android_observe.execute({})
+  assert.equal(out.path, 'observe.png')
+  assert.deepEqual(seen.at(-1), [undefined, 960])
+  const region = { x: 0.25, y: 0.1, width: 0.5, height: 0.4 }
+  await fake.android_observe.execute({ region, maxSide: 1200 })
+  assert.deepEqual(seen.at(-1), [region, 1200])
 })
 
 test('V0.6 证据工具：拿控制授权打包，渲染出文件名与下载路径', async () => {

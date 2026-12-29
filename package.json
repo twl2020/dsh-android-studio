@@ -4,7 +4,7 @@
   "description": "Android device assistant for DSH: USB and wireless onboarding, phone consent and connection diagnostics.",
   "private": true,
   "type": "module",
-  "engines": { "dsh": "^0.3.0-rc.2", "node": ">=22.12" },
+  "engines": { "dsh": "^0.3.0-rc.2 || ^0.4.0-rc.1", "node": ">=22.12" },
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",

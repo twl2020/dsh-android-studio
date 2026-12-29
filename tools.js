@@ -74,6 +74,37 @@ export function androidTools(studio) {
       execute: () => studio.toolScreen(),
     },
     {
+      name: 'android_observe',
+      description: '观察手机当前画面：截一帧，按 region 裁剪并缩到合适大小，写成本地 PNG 后返回路径与画面信息。region 是 0..1 归一化矩形（x/y 左上角，width/height 宽高），用于只看界面局部；maxSide 限制长边，默认 960。适合游戏这类无障碍树为空的画面。需要「画面预览」或更高的授权范围。',
+      parameters: schema({
+        region: {
+          type: 'object',
+          additionalProperties: { type: 'number' },
+          description: '可选的归一化区域 {x, y, width, height}，全部为 0..1 的小数；四个字段必须同时给出。',
+        },
+        maxSide: { type: 'number', description: '输出图片长边上限，默认 960，范围 160–4096。' },
+      }),
+      output: {
+        schema: { type: 'object', properties: {} },
+        render: (args, value) => text(`观察图：${value.path}（${value.width}×${value.height}${value.source ? `，源图 ${value.source.width}×${value.source.height}` : ''}，旋转 ${value.rotation}°）\n前台：${value.focus || '未知'}`),
+      },
+      async execute({ region, maxSide } = {}) {
+        if (region !== undefined) {
+          if (typeof region !== 'object' || !region) throw new Error('region 需要 {x, y, width, height} 归一化矩形。')
+          for (const key of ['x', 'y', 'width', 'height']) {
+            if (!(key in region)) throw new Error(`region 缺少 ${key}。`)
+            const value = Number(region[key])
+            if (!Number.isFinite(value) || value < 0 || value > 1) throw new Error(`region.${key} 需要在 0..1 之间。`)
+          }
+          if (region.width <= 0 || region.height <= 0) throw new Error('region 的 width、height 必须大于 0。')
+          if (region.x + region.width > 1.0000001 || region.y + region.height > 1.0000001) throw new Error('region 超出画面范围。')
+        }
+        const limit = maxSide === undefined ? 960 : Number(maxSide)
+        if (!Number.isInteger(limit) || limit < 160 || limit > 4096) throw new Error('maxSide 需要在 160–4096 之间。')
+        return studio.toolObserve(region ?? undefined, limit)
+      },
+    },
+    {
       name: 'android_ui',
       description: '导出手机当前界面的无障碍节点（文字、描述、资源 id、位置、可点击性），用于按名称定位控件而不靠猜坐标。可传 filter 只保留匹配文字。需要「画面预览」或更高的授权范围。',
       parameters: schema({
