@@ -204,6 +204,7 @@ function previewStudio({ png = 2400 /* height of a 1080×2400 frame */, scope = 
       return head
     },
     rotation: async () => 1,
+    display: async () => ({ width: 1080, height: 2400 }),
     focus: async () => 'com.miui.home/.launcher',
     // 和真 adb 一样的动作白名单：动作名写错必须在这里就暴露，而不是等上真机
     // （用例的 key/long 曾经直接把 adb 不认识的动词传下去，真机上才报「输入参数无效」）。
@@ -786,6 +787,47 @@ test('V0.5 回归用例：列出 cases/ 里的 JSON，跑完把报告写进会�
   await assert.rejects(studio.execute(body), /用例文件名无效/)
   const missing = { ...body, file: 'nope.json' }
   await assert.rejects(studio.execute(missing), /没有找到这个用例文件/)
+})
+
+test('快照带出 games/ 清单：面板据此列出游戏与宏', async () => {
+  const { studio } = previewStudio()
+  studio.games = join(tmpdir(), `dsh-games-${randomUUID()}`)
+  await mkdir(studio.games, { recursive: true })
+  await writeFile(join(studio.games, 'demo.json'), JSON.stringify({
+    name: '演示游戏', package: 'com.demo.game',
+    macros: [{ name: 'm1', steps: [{ do: 'wait', ms: 1 }] }],
+  }))
+  studio.gameRows = await studio.gameList()
+  const snap = studio.snapshot(VIEW)
+  assert.equal(snap.games.length, 1)
+  assert.deepEqual(snap.games[0], { file: 'demo.json', name: '演示游戏', package: 'com.demo.game',
+    macros: ['m1'], regions: 0, riskWords: 0 })
+})
+
+test('游戏宏：gameRun 按屏幕尺寸换算区域坐标，报告与历史同用例一条路', async () => {
+  const { studio, calls } = previewStudio()
+  studio.games = join(tmpdir(), `dsh-games-${randomUUID()}`)
+  await mkdir(studio.games, { recursive: true })
+  await writeFile(join(studio.games, 'demo.json'), JSON.stringify({
+    name: '演示游戏',
+    package: 'com.demo.game',
+    regions: { bag: { x: 0.5, y: 0.8, width: 0.2, height: 0.1 } },
+    macros: [{ name: 'open-bag', steps: [{ do: 'tapRegion', region: 'bag' }, { do: 'wait', ms: 5 }] }],
+  }))
+  const out = await studio.execute({ op: 'gameRun', view: VIEW, key: 'key-1', sid: 'sid-1', game: 'demo.json', macro: 'open-bag' })
+  assert.equal(out.report.conclusion, 'passed')
+  assert.equal(out.report.passed, 2)
+  // 区域中心 (0.6, 0.85) × 1080×2400 → (648, 2040)。
+  const tap = calls.find(row => row.action === 'tap')
+  assert.deepEqual(tap.argv, ['648', '2040'])
+  const history = await studio.execute({ op: 'caseHistory', view: VIEW, key: 'key-1', sid: 'sid-1' })
+  assert.equal(history.history[0].file, 'demo.json#open-bag')
+  assert.equal(history.history[0].via, 'game')
+  // 配置与宏都按名字找：找不到就报错，不猜。
+  await assert.rejects(studio.execute({ op: 'gameRun', view: VIEW, key: 'key-1', sid: 'sid-1', game: 'nope.json', macro: 'x' }),
+    /没有找到这个游戏配置/)
+  await assert.rejects(studio.execute({ op: 'gameRun', view: VIEW, key: 'key-1', sid: 'sid-1', game: 'demo.json', macro: 'nope' }),
+    /没有名为「nope」的宏/)
 })
 
 test('V0.5 用例证据：截图进会话目录，报告可回取，取消不谎报通过', async () => {

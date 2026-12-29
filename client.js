@@ -954,6 +954,8 @@ function Snapshots({ t, a, run, poll, start, quality = "high", grade = () => {
   const [caseQueue, setCaseQueue] = (0, import_react3.useState)(null);
   const [caseExplore, setCaseExplore] = (0, import_react3.useState)(null);
   const [caseArgs, setCaseArgs] = (0, import_react3.useState)({});
+  const [gameFile, setGameFile] = (0, import_react3.useState)("");
+  const [gameMacro, setGameMacro] = (0, import_react3.useState)("");
   const [lib, setLib] = (0, import_react3.useState)(null);
   const [draft, setDraft] = (0, import_react3.useState)(null);
   const [libBusy, setLibBusy] = (0, import_react3.useState)(false);
@@ -1002,6 +1004,7 @@ function Snapshots({ t, a, run, poll, start, quality = "high", grade = () => {
   const canRead = a.scope === "preview" || a.scope === "control";
   const canList = a.scope === "preview" || a.scope === "control";
   const apks = Array.isArray(a.apks) ? a.apks : Array.isArray(a.state?.apks) ? a.state.apks : [];
+  const games = Array.isArray(a.games) ? a.games : [];
   function transfer(next) {
     drag.current = null;
     remote.current = next;
@@ -1225,6 +1228,21 @@ function Snapshots({ t, a, run, poll, start, quality = "high", grade = () => {
         file,
         ...Object.keys(caseArgs).length ? { params: caseArgs } : {}
       });
+      if (!live.current || !value?.report) return;
+      setCaseInfo({ report: value.report, file: value.file });
+      loadHistory();
+    } catch (error) {
+      if (live.current) setCaseError(error.message);
+    } finally {
+      if (live.current) setCaseBusy(false);
+    }
+  }
+  async function runGame() {
+    if (caseBusy || !gameFile || !gameMacro) return;
+    setCaseBusy(true);
+    setCaseError("");
+    try {
+      const value = await latest.current("gameRun", { key, sid, game: gameFile, macro: gameMacro });
       if (!live.current || !value?.report) return;
       setCaseInfo({ report: value.report, file: value.file });
       loadHistory();
@@ -1622,7 +1640,29 @@ function Snapshots({ t, a, run, poll, start, quality = "high", grade = () => {
   ), /* @__PURE__ */ import_react3.default.createElement("button", { type: "button", disabled: busy || recording || a.recording, onClick: record }, recording || a.recording ? recordBusyLabel(t) : t(`录制 ${RECORD_SECONDS} 秒`, `Record ${RECORD_SECONDS}s`))), /* @__PURE__ */ import_react3.default.createElement("p", { className: "dsa-record-hint" }, recordHint(t)), a.game?.on && /* @__PURE__ */ import_react3.default.createElement("p", { className: "dsa-record-hint", role: "status" }, t(
     `游戏模式已开：已注入 ${a.game.actions} 次操作。预算 300 次 / 30 分钟，关掉再开会重置。`,
     `Game mode on: ${a.game.actions} injections so far. Budget: 300 actions or 30 minutes; toggle off and on to reset.`
-  )), recorded && /* @__PURE__ */ import_react3.default.createElement("p", { className: "dsa-record-result", role: "status" }, recordSaved(t, recorded), " ", /* @__PURE__ */ import_react3.default.createElement("a", { href: recordUrl(key, recorded.file), download: recorded.file }, t("下载", "Download"))), recordError && /* @__PURE__ */ import_react3.default.createElement("p", { className: "dsa-warn", role: "alert" }, recordError), canInput && /* @__PURE__ */ import_react3.default.createElement(
+  )), canInput && games.length > 0 && /* @__PURE__ */ import_react3.default.createElement("div", { className: "dsa-actions" }, /* @__PURE__ */ import_react3.default.createElement(
+    "select",
+    {
+      "aria-label": t("游戏配置", "Game config"),
+      value: gameFile,
+      onChange: (event) => {
+        setGameFile(event.target.value);
+        setGameMacro("");
+      }
+    },
+    /* @__PURE__ */ import_react3.default.createElement("option", { value: "" }, t("选择游戏…", "Choose a game…")),
+    games.filter((game) => !game.error).map((game) => /* @__PURE__ */ import_react3.default.createElement("option", { key: game.file, value: game.file }, game.name))
+  ), /* @__PURE__ */ import_react3.default.createElement(
+    "select",
+    {
+      "aria-label": t("宏", "Macro"),
+      value: gameMacro,
+      disabled: !gameFile,
+      onChange: (event) => setGameMacro(event.target.value)
+    },
+    /* @__PURE__ */ import_react3.default.createElement("option", { value: "" }, t("选择宏…", "Choose a macro…")),
+    (games.find((game) => game.file === gameFile)?.macros ?? []).map((name) => /* @__PURE__ */ import_react3.default.createElement("option", { key: name, value: name }, name))
+  ), /* @__PURE__ */ import_react3.default.createElement("button", { type: "button", disabled: caseBusy || !gameFile || !gameMacro, onClick: runGame }, t("跑宏", "Run macro"))), recorded && /* @__PURE__ */ import_react3.default.createElement("p", { className: "dsa-record-result", role: "status" }, recordSaved(t, recorded), " ", /* @__PURE__ */ import_react3.default.createElement("a", { href: recordUrl(key, recorded.file), download: recorded.file }, t("下载", "Download"))), recordError && /* @__PURE__ */ import_react3.default.createElement("p", { className: "dsa-warn", role: "alert" }, recordError), canInput && /* @__PURE__ */ import_react3.default.createElement(
     "form",
     {
       className: "dsa-fields",
@@ -2297,7 +2337,7 @@ function Helper({ t, row, apk, busy, run, confirm }) {
     if (value?.ticket) confirm({ type: "install", ticket: value.ticket, row, apk: value.apk });
   } }, t("查看安装详情", "Review installation")))), verified && h("div", { className: "dsa-block" }, h("h3", null, t("在手机上开启本次会话", "Start a session on the phone")), h("p", null, t("打开「DSH 真机助手」，允许会话通知，点「开启本次会话」。然后回到这里选择授权范围并向手机申请。", "Open DSH 真机助手, allow notifications and tap 开启本次会话. Then come back here, choose an authorization scope and request it from the phone.")), h("button", { disabled: busy, className: "dsa-primary", onClick: () => run("open", { key }) }, t("连接助手", "Connect assistant"), h(Icon, { name: "arrow" }))));
 }
-function SessionPanel({ t, a, apks, row, run, poll, busy, confirm }) {
+function SessionPanel({ t, a, apks, games, row, run, poll, busy, confirm }) {
   const [target, setTarget] = (0, import_react5.useState)(assistant);
   const [scope, setScope] = (0, import_react5.useState)("selfcheck");
   const { phase, sid, key, result } = a;
@@ -2305,7 +2345,7 @@ function SessionPanel({ t, a, apks, row, run, poll, busy, confirm }) {
   return h(import_react5.Fragment, null, h("div", { className: "dsa-row" }, h("h2", null, phaseLabel(t, phase, a.scope)), h("span", { className: "dsa-clock" }, clock(a.remaining, t))), h("p", null, a.host, " ↔ ", a.model || (row ? deviceName(t, row) : t("Android 设备", "Android device")), row && h(import_react5.Fragment, null, " · ", linkName(t, row), " · ", row.hint)), a.deviceId && h("small", null, t("设备标识", "Device ID"), " · ", a.deviceId.slice(0, 8)), !a.owner ? h("p", { className: "dsa-block" }, t("会话属于另一个视图。这里仅可紧急停止，不可接管授权。", "Another view owns this session. You can only stop it here.")) : h(import_react5.Fragment, null, phase === "pairing" && h("div", { className: "dsa-block", role: "status" }, h("p", null, t("请核对两端的电脑名、手机型号和以下 8 位校验值。", "Compare the computer, phone model and these eight characters on both screens.")), h("div", { className: "dsa-code" }, a.code), h("strong", null, t("完全一致才在手机上确认绑定。若不一致，请立即停止。", "Confirm pairing on the phone only if they match. Otherwise stop now."))), ["hello", "saving", "stopping", "forgetting"].includes(phase) && h("progress", { "aria-label": phaseLabel(t, phase) }), ["bound", "requesting", "active", "paused"].includes(phase) && h("div", { className: "dsa-block" }, h("h3", null, h(Icon, { name: "lock" }), (phase === "bound" ? t("拟申请", "Proposed") : phaseLabel(t, phase, a.scope)) + " · " + scopeName(t, shown)), phase === "bound" ? h("p", null, t("每次只申请一项，手机确认后生效，一直有效到你停止。更换范围需停止并重新连接。插件不会主动将画面发给 AI。", "Choose one mode. It stays granted until you stop. Stop and reconnect to change modes. The plugin does not send frames to AI.")) : shown ? h("p", null, scopeNote(t, shown)) : h("p", { className: "dsa-warn" }, t("旧版会话未上报授权范围，无法自检或预览。请停止，再在手机端重新开启会话并授权。", "This session reported no scope, so check and preview are unavailable. Stop it, then start a new session and authorize on the phone.")), phase === "bound" ? h("form", { className: "dsa-fields", onSubmit: (e) => {
     e.preventDefault();
     run("request", { key, sid, target: target.trim(), scope });
-  } }, h("label", null, t("应用包名（仅作任务标识）", "Package name (task label only)"), h("input", { required: true, autoComplete: "off", disabled: busy, maxLength: 255, spellCheck: "false", value: target, onChange: (e) => setTarget(e.target.value) })), h("div", { className: "dsa-scopes", role: "radiogroup", "aria-label": t("授权范围", "Authorization scope") }, SCOPE_OPTIONS.map((option) => h("label", { key: option.id, className: option.id === scope ? "dsa-scope dsa-scope-on" : "dsa-scope" }, h("span", { className: "dsa-radio-line" }, h("input", { type: "radio", name: "dsa-scope", value: option.id, checked: option.id === scope, disabled: busy, onChange: () => setScope(option.id) }), h("strong", null, t(...option.label))), h("small", null, t(...option.note))))), h("button", { disabled: busy || !target.trim(), className: "dsa-primary" }, t("向手机申请授权", "Request approval"))) : h("p", { className: "dsa-mono" }, a.target), phase === "requesting" && h(import_react5.Fragment, null, h("p", { role: "status" }, t("请在手机核对「" + scopeName((zh) => zh, a.scope) + "」范围，选择允许或拒绝。", "Review the " + scopeName((_, en) => en, a.scope) + " scope on the phone, then allow or decline.")), h("progress", { "aria-label": phaseLabel(t, phase) })), phase === "paused" && h(import_react5.Fragment, null, h("p", { role: "status" }, t("已清除本次操作许可。继续会给手机发一次新的授权申请。", "Permission cleared. Continuing asks the phone for a new approval.")), h("button", { className: "dsa-primary", disabled: busy, onClick: () => run("resume", { key, sid }) }, h(Icon, { name: "check" }), t("继续会话", "Resume session"))), phase === "active" && h(import_react5.Fragment, null, a.scope === "selfcheck" && h("button", { className: "dsa-primary", disabled: busy || a.checking, onClick: () => run("check", { key, sid, nonce: a.nonce }) }, a.checking ? t("等待回执…", "Waiting for receipt…") : t("运行链路自检", "Run link check")), a.scope === "selfcheck" && result && h("div", { className: "dsa-result", role: "status" }, h(Icon, { name: "check", size: 22 }), h("div", null, h("strong", null, t("链路自检通过", "Link check passed")), h("p", null, "Android ", result.android, " · ", t("往返", "Round trip"), " ", result.ms, " ms · ", new Date(result.at).toLocaleTimeString()))), (a.scope === "preview" || a.scope === "control") && h(Guard, { t, where: "画面预览" }, h(Preview, { t, a: { ...a, apks }, run, poll })))), ["active", "bound", "paused"].includes(phase) && h("button", { disabled: busy, onClick: () => confirm({ type: "forget", row, sid }) }, t("解除双端绑定", "Unpair both ends"))));
+  } }, h("label", null, t("应用包名（仅作任务标识）", "Package name (task label only)"), h("input", { required: true, autoComplete: "off", disabled: busy, maxLength: 255, spellCheck: "false", value: target, onChange: (e) => setTarget(e.target.value) })), h("div", { className: "dsa-scopes", role: "radiogroup", "aria-label": t("授权范围", "Authorization scope") }, SCOPE_OPTIONS.map((option) => h("label", { key: option.id, className: option.id === scope ? "dsa-scope dsa-scope-on" : "dsa-scope" }, h("span", { className: "dsa-radio-line" }, h("input", { type: "radio", name: "dsa-scope", value: option.id, checked: option.id === scope, disabled: busy, onChange: () => setScope(option.id) }), h("strong", null, t(...option.label))), h("small", null, t(...option.note))))), h("button", { disabled: busy || !target.trim(), className: "dsa-primary" }, t("向手机申请授权", "Request approval"))) : h("p", { className: "dsa-mono" }, a.target), phase === "requesting" && h(import_react5.Fragment, null, h("p", { role: "status" }, t("请在手机核对「" + scopeName((zh) => zh, a.scope) + "」范围，选择允许或拒绝。", "Review the " + scopeName((_, en) => en, a.scope) + " scope on the phone, then allow or decline.")), h("progress", { "aria-label": phaseLabel(t, phase) })), phase === "paused" && h(import_react5.Fragment, null, h("p", { role: "status" }, t("已清除本次操作许可。继续会给手机发一次新的授权申请。", "Permission cleared. Continuing asks the phone for a new approval.")), h("button", { className: "dsa-primary", disabled: busy, onClick: () => run("resume", { key, sid }) }, h(Icon, { name: "check" }), t("继续会话", "Resume session"))), phase === "active" && h(import_react5.Fragment, null, a.scope === "selfcheck" && h("button", { className: "dsa-primary", disabled: busy || a.checking, onClick: () => run("check", { key, sid, nonce: a.nonce }) }, a.checking ? t("等待回执…", "Waiting for receipt…") : t("运行链路自检", "Run link check")), a.scope === "selfcheck" && result && h("div", { className: "dsa-result", role: "status" }, h(Icon, { name: "check", size: 22 }), h("div", null, h("strong", null, t("链路自检通过", "Link check passed")), h("p", null, "Android ", result.android, " · ", t("往返", "Round trip"), " ", result.ms, " ms · ", new Date(result.at).toLocaleTimeString()))), (a.scope === "preview" || a.scope === "control") && h(Guard, { t, where: "画面预览" }, h(Preview, { t, a: { ...a, apks, games }, run, poll })))), ["active", "bound", "paused"].includes(phase) && h("button", { disabled: busy, onClick: () => confirm({ type: "forget", row, sid }) }, t("解除双端绑定", "Unpair both ends"))));
 }
 function Confirmation({ t, action, close, busy }) {
   const ref = (0, import_react5.useRef)(null);
@@ -2464,7 +2504,7 @@ function Workbench({ t }) {
         quality: "smooth",
         compact: true
       }))
-    )) : h(Guard, { t, where: "会话面板" }, h(SessionPanel, { key: a.sid, a, apks: data.apks, row, t, run, poll, busy, confirm }))
+    )) : h(Guard, { t, where: "会话面板" }, h(SessionPanel, { key: a.sid, a, apks: data.apks, games: data.games, row, t, run, poll, busy, confirm }))
   ) : !ready ? h("p", null, t("请先解决上面的环境检查问题。", "Resolve the environment issues above first.")) : row ? h(Helper, { t, row, apk: data.apk, busy, run, confirm }) : h(Connect, { t, busy, run, scan, hasRows: data.devices.some((d) => d.available) }))), h("footer", null, h(Icon, { name: "shield" }), h("span", null, t("系统配对、助手绑定与本次授权相互独立。停止或解绑不会撤销 Android 的调试信任；可在开发者选项中忘记电脑。", "System pairing, assistant pairing and session approval are separate. To revoke Android debugging trust, forget the computer in Developer options.")))))), action && h(Confirmation, { t, action, close: settle, busy }));
 }
 var PANEL_VERSION = "V1.0-rc1";

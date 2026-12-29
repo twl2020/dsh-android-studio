@@ -255,6 +255,9 @@ function Snapshots({ t, a, run, poll, start, quality = 'high', grade = () => {} 
   const [caseExplore, setCaseExplore] = useState(null)
   // 本次运行的参数值：选中的用例声明了参数才有内容，默认值来自文件。
   const [caseArgs, setCaseArgs] = useState({})
+  // 游戏宏（GAME.md §3.4）：选哪份配置里的哪个宏，点一下就按配置跑。
+  const [gameFile, setGameFile] = useState('')
+  const [gameMacro, setGameMacro] = useState('')
   // V0.6 用例库：清单 + 编辑器草稿 + 本次会话的运行历史（回放用）。
   const [lib, setLib] = useState(null)
   const [draft, setDraft] = useState(null)
@@ -305,6 +308,7 @@ function Snapshots({ t, a, run, poll, start, quality = 'high', grade = () => {} 
   // 都缺失时按空目录处理（安装按钮保持禁用）。
   const canList = a.scope === 'preview' || a.scope === 'control'
   const apks = Array.isArray(a.apks) ? a.apks : Array.isArray(a.state?.apks) ? a.state.apks : []
+  const games = Array.isArray(a.games) ? a.games : []
 
   function transfer(next) {
     drag.current = null
@@ -544,6 +548,24 @@ function Snapshots({ t, a, run, poll, start, quality = 'high', grade = () => {} 
         key, sid, file,
         ...(Object.keys(caseArgs).length ? { params: caseArgs } : {}),
       })
+      if (!live.current || !value?.report) return
+      setCaseInfo({ report: value.report, file: value.file })
+      loadHistory()
+    } catch (error) {
+      if (live.current) setCaseError(error.message)
+    } finally {
+      if (live.current) setCaseBusy(false)
+    }
+  }
+
+  // 游戏宏：区域坐标由 Host 按设备真实分辨率换算（GAME.md §3.4），
+  // 报告与用例走同一条管道，跑完在下面的用例区里看结论。
+  async function runGame() {
+    if (caseBusy || !gameFile || !gameMacro) return
+    setCaseBusy(true)
+    setCaseError('')
+    try {
+      const value = await latest.current('gameRun', { key, sid, game: gameFile, macro: gameMacro })
       if (!live.current || !value?.report) return
       setCaseInfo({ report: value.report, file: value.file })
       loadHistory()
@@ -1038,6 +1060,34 @@ function Snapshots({ t, a, run, poll, start, quality = 'high', grade = () => {} 
               {t(`游戏模式已开：已注入 ${a.game.actions} 次操作。预算 300 次 / 30 分钟，关掉再开会重置。`,
                 `Game mode on: ${a.game.actions} injections so far. Budget: 300 actions or 30 minutes; toggle off and on to reset.`)}
             </p>
+          )}
+          {canInput && games.length > 0 && (
+            <div className="dsa-actions">
+              <select
+                aria-label={t('游戏配置', 'Game config')}
+                value={gameFile}
+                onChange={(event) => { setGameFile(event.target.value); setGameMacro('') }}
+              >
+                <option value="">{t('选择游戏…', 'Choose a game…')}</option>
+                {games.filter(game => !game.error).map(game => (
+                  <option key={game.file} value={game.file}>{game.name}</option>
+                ))}
+              </select>
+              <select
+                aria-label={t('宏', 'Macro')}
+                value={gameMacro}
+                disabled={!gameFile}
+                onChange={(event) => setGameMacro(event.target.value)}
+              >
+                <option value="">{t('选择宏…', 'Choose a macro…')}</option>
+                {(games.find(game => game.file === gameFile)?.macros ?? []).map(name => (
+                  <option key={name} value={name}>{name}</option>
+                ))}
+              </select>
+              <button type="button" disabled={caseBusy || !gameFile || !gameMacro} onClick={runGame}>
+                {t('跑宏', 'Run macro')}
+              </button>
+            </div>
           )}
           {recorded && (
             <p className="dsa-record-result" role="status">
