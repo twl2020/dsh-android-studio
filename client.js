@@ -476,7 +476,8 @@ function problem(t, error) {
 var SLOP = 24;
 var HOLD_MS = 600;
 var frozen = /* @__PURE__ */ new Map();
-function Live({ t, a, run, leave, quality = "high", compact = false }) {
+function Live({ t, a, run, leave = () => {
+}, quality = "high", compact = false }) {
   const canvas = (0, import_react2.useRef)(null), popup = (0, import_react2.useRef)(null), panel = (0, import_react2.useRef)(null);
   const [stats, setStats] = (0, import_react2.useState)("");
   const [note, setNote] = (0, import_react2.useState)("");
@@ -579,6 +580,7 @@ function Live({ t, a, run, leave, quality = "high", compact = false }) {
       const reason = error?.message ?? (typeof error === "string" ? error : "");
       why = reason || "unknown";
       abort.abort();
+      setNote(reason);
       leave(true, reason);
     }
     function paint(frame, stream2) {

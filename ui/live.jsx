@@ -12,7 +12,7 @@ const HOLD_MS = 600
 // 切回去的瞬间先铺这一帧，不至于整块黑屏让人以为设备掉了。
 const frozen = new Map()
 
-export function Live({ t, a, run, leave, quality = 'high', compact = false }) {
+export function Live({ t, a, run, leave = () => {}, quality = 'high', compact = false }) {
   const canvas = useRef(null), popup = useRef(null), panel = useRef(null)
   const [stats, setStats] = useState('')
   const [note, setNote] = useState('')
@@ -105,6 +105,8 @@ export function Live({ t, a, run, leave, quality = 'high', compact = false }) {
       const reason = error?.message ?? (typeof error === 'string' ? error : '')
       why = reason || 'unknown'
       abort.abort()
+      // 并排格没有可回落的截图视图，就把原因写在小字上，别只剩「等待首帧」。
+      setNote(reason)
       leave(true, reason)
     }
     function paint(frame, stream) {
